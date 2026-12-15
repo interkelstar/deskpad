@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- VITURE (One, One Lite, Pro XR, Pro 2, Luma, Luma Pro) — VID 0x35CA (13770) -->
+    <usb-device vendor-id="13770" />
+    <!-- XREAL / Nreal (Air, Air 2, Air 2 Pro, Air 2 Ultra) — VID 0x3318 (13080) -->
+    <usb-device vendor-id="13080" />
+    <!-- Rokid (Air, Max, Max 2) — VID 0x04D2 (1234) -->
+    <usb-device vendor-id="1234" />
+    <!-- RayNeo / TCL (Air 3S Pro, Air 4 Pro) — VID 0x1BBB (7099) & 0x0F65 (3941), PID 0xAF50 (44880) -->
+    <usb-device vendor-id="7099" product-id="44880" />
+    <usb-device vendor-id="3941" product-id="44880" />
+</resources>

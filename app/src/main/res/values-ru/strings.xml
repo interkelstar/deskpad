@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DeskPad</string>
+
+    <!-- Status header & toolbar -->
+    <string name="status_bound_external">Привязан к внешнему экрану</string>
+    <string name="status_system_cursor">Системный курсор готов</string>
+    <string name="status_connecting">Подключение…</string>
+    <string name="status_setup_cursor">Настроить курсор</string>
+    <string name="status_disconnected">Не подключено</string>
+    <string name="status_no_external_display">Внешний экран не подключён</string>
+
+    <string name="action_rotate">Поворот</string>
+    <string name="action_type">Ввод</string>
+    <string name="action_oled">OLED</string>
+    <string name="action_settings_short">Настр.</string>
+    <string name="action_back">Назад</string>
+    <string name="action_close">Закрыть</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_connection">Подключение курсора</string>
+    <string name="cd_switch_air_mouse">Переключить в режим указки</string>
+    <string name="cd_remote_keyboard">Ввод текста с телефона</string>
+    <string name="cd_return_portrait">Вернуть вертикальный режим</string>
+    <string name="cd_oled_dim">OLED-затемнение</string>
+    <string name="cd_settings">Настройки</string>
+    <string name="cd_scroll">Скролл</string>
+    <string name="cd_exit_oled">Вернуть интерфейс</string>
+    <string name="cd_backspace">Backspace</string>
+    <string name="cd_hide_external_keyboard">Скрыть клавиатуру на внешнем экране</string>
+
+    <!-- Mode switcher -->
+    <string name="mode_touchpad">Тачпад</string>
+    <string name="mode_air_mouse">Указка</string>
+
+    <!-- Touchpad surface -->
+    <string name="touchpad_drag_active">ПЕРЕТАСКИВАНИЕ</string>
+    <string name="touchpad_hint">1 палец — курсор / тап • 2× тап + удержание — drag • 2 пальца — скролл / ПКМ</string>
+
+    <!-- Air Mouse surface -->
+    <string name="air_status_clutched">ПАУЗА — ПЕРЕХВАТИТЕ РУКУ</string>
+    <string name="air_status_dragging">УДЕРЖАНИЕ ЛКМ (DRAG)</string>
+    <string name="air_status_idle">НАЖМИТЕ ДЛЯ КЛИКА</string>
+    <string name="air_hint">1 палец — ЛКМ / drag • 2 пальца — ПКМ</string>
+    <string name="air_pause_hold">Пауза (удерживать)</string>
+    <string name="air_center">Центр</string>
+    <string name="air_imu_active">IMU • %1$s</string>
+    <string name="air_imu_allow">IMU • %1$s • Разрешить</string>
+
+    <!-- Accessibility conflict banner -->
+    <string name="a11y_conflict_title">Конфликт жестов Accessibility: %1$s</string>
+    <string name="a11y_conflict_subtitle">Нажмите, чтобы отключить — иначе Android будет обрывать касания</string>
+
+    <!-- Remote keyboard bar -->
+    <string name="remote_kb_placeholder">Текст или голосовая диктовка…</string>
+    <string name="remote_kb_paste">Вставить</string>
+    <string name="remote_kb_send">Ввод + ↵</string>
+
+    <!-- Connection setup sheet -->
+    <string name="setup_title">Системный курсор</string>
+    <string name="setup_driver_title">Встроенный UHID-драйвер</string>
+    <string name="setup_driver_sub_bound">Виртуальная мышь ядра активна и привязана к внешнему экрану. Отладку по Wi-Fi можно выключить — курсор работает автономно до перезагрузки телефона.</string>
+    <string name="setup_driver_sub_ready">Драйвер запущен и ждёт подключения внешнего экрана (монитора, ТВ или AR-очков). Отладку по Wi-Fi можно выключить.</string>
+    <string name="setup_driver_sub_idle">Настоящий системный курсор Android без ПК, рута и сторонних программ. Сопряжение делается один раз — после перезагрузки достаточно нажать «Запустить».</string>
+    <string name="setup_badge_bound">Привязан</string>
+    <string name="setup_badge_ready">Готов</string>
+    <string name="setup_badge_active">Активен</string>
+    <string name="setup_badge_stopped">Не запущен</string>
+    <string name="setup_btn_rebind">Перепривязать</string>
+    <string name="setup_btn_pair">Сопряжение</string>
+    <string name="setup_btn_start">Запустить</string>
+    <string name="setup_btn_check">Проверить</string>
+    <string name="setup_btn_disconnect">Отключиться от драйвера</string>
+    <string name="setup_steps_header">Как подключить на любом Android 12+:</string>
+    <string name="setup_step_1">Подключитесь к любой Wi-Fi сети (требование Android для «Отладки по Wi-Fi») и нажмите «Сопряжение» — откроются настройки разработчика.</string>
+    <string name="setup_step_2">Включите «Отладка по Wi-Fi» → «Подключить устройство с помощью кода» и введите 6 цифр прямо в уведомлении DeskPad.</string>
+    <string name="setup_step_3">После запуска и «Отладку по Wi-Fi», и сам Wi-Fi можно сразу выключить — курсор работает локально до перезагрузки телефона. После перезагрузки включите отладку на 5 секунд и нажмите «Запустить».</string>
+    <string name="setup_no_dev_options">Нет пункта «Для разработчиков»? Нажмите здесь → О телефоне → 7 раз по «Номер сборки».</string>
+    <string name="setup_manual_show">Ручной ввод / через ПК (ADB)</string>
+    <string name="setup_manual_hide">Скрыть ручной ввод / ADB</string>
+    <string name="setup_field_port">Порт</string>
+    <string name="setup_field_code">Код (6 цифр)</string>
+    <string name="setup_btn_dev_options">Для разраб.</string>
+    <string name="setup_btn_pair_start">Спарить и запуск</string>
+    <string name="setup_adb_pc_hint">Или запуск с ПК через ADB:</string>
+    <string name="setup_btn_copy_adb">Копировать ADB-команду</string>
+    <string name="setup_external_display_info">DeskPad автоматически привязывает виртуальную мышь к любому внешнему экрану (монитору, ТВ или AR-очкам) и не даёт курсору проваливаться на телефон. При отключении экрана исходные настройки системы восстанавливаются автоматически.</string>
+
+    <!-- Pairing status messages -->
+    <string name="pairing_searching">Ищу сервис сопряжения… Откройте «Отладка по Wi-Fi» → «Подключить устройство с помощью кода».</string>
+    <string name="pairing_found">Порт %1$d найден — введите 6-значный код прямо в уведомлении сверху!</string>
+    <string name="pairing_in_progress">Выполняю сопряжение…</string>
+    <string name="pairing_launching">Запускаю системный курсор…</string>
+
+    <!-- Notifications & Toasts -->
+    <string name="notif_channel_name">Сопряжение DeskPad</string>
+    <string name="notif_channel_desc">Ввод 6-значного кода Отладки по Wi-Fi для запуска системного курсора без ПК</string>
+    <string name="notif_searching_title">DeskPad ищет Отладку по Wi-Fi</string>
+    <string name="notif_searching_text">Откройте «Отладка по Wi-Fi» → «Подключить устройство с помощью кода»</string>
+    <string name="notif_ready_title">Готово к сопряжению</string>
+    <string name="notif_ready_text">Нажмите кнопку ниже и введите 6-значный код с экрана (порт найден автоматически)</string>
+    <string name="notif_input_label">Введите 6-значный код</string>
+    <string name="notif_action_enter_code">Ввести 6-значный код</string>
+    <string name="notif_pairing_progress">Выполняется сопряжение (%1$s:%2$d)…</string>
+    <string name="notif_launching_progress">Запускаю системный курсор (UHID-драйвер)…</string>
+    <string name="notif_success_title">DeskPad готов</string>
+    <string name="notif_success_text">Системный курсор запущен! Отладку по Wi-Fi теперь можно выключить.</string>
+    <string name="notif_pair_failed_title">Ошибка сопряжения</string>
+    <string name="notif_launch_failed_title">Не удалось запустить драйвер</string>
+
+    <string name="toast_command_copied">Команда скопирована</string>
+    <string name="toast_allow_notifications">Разрешите уведомления для ввода кода прямо из шторки, либо введите код вручную ниже</string>
+    <string name="toast_enable_dev_options">Включите «Для разработчиков»: нажмите 7 раз по «Номер сборки»</string>
+
+    <!-- Errors -->
+    <string name="err_nsd_unavailable">NsdManager недоступен</string>
+    <string name="err_mdns_start_failed">Не удалось запустить поиск сервиса сопряжения (%1$d)</string>
+    <string name="err_mdns_exception">Ошибка mDNS: %1$s</string>
+    <string name="err_invalid_port">Неверный порт сопряжения: %1$d</string>
+    <string name="err_invalid_code">Код сопряжения должен состоять из 6 цифр</string>
+    <string name="err_pair_rejected">Не удалось спариться. Проверьте 6-значный код.</string>
+    <string name="err_pair_exception">Ошибка сопряжения: %1$s</string>
+    <string name="err_adb_connect_failed">Не удалось подключиться к Отладке по Wi-Fi. Включите её в Настройках разработчика (нужен Wi-Fi) и выполните сопряжение, если ещё не делали.</string>
+    <string name="err_daemon_port_timeout">Команда запуска отправлена, но драйвер не открыл порт. Попробуйте нажать «Запустить» ещё раз.</string>
+    <string name="err_daemon_launch_exception">Ошибка запуска драйвера: %1$s</string>
+    <string name="err_usb_open_failed">Не удалось открыть USB-интерфейс</string>
+    <string name="err_usb_imu_not_found">IMU-интерфейс не найден</string>
+    <string name="err_usb_read_failed">Ошибка чтения IMU</string>
+    <string name="err_uhid_unavailable">UHID-драйвер запущен, но /dev/uhid недоступен</string>
+    <string name="err_daemon_not_running">Встроенный UHID-драйвер не запущен</string>
+    <string name="driver_detail_bound">UHID • Привязан к внешнему экрану</string>
+    <string name="driver_detail_ready">Встроенный UHID • Системный курсор</string>
+    <string name="external_display_fallback">Внешний экран #%1$d</string>
+    <string name="glasses_fallback_name">AR-очки</string>
+
+    <!-- Settings sheet -->
+    <string name="settings_title">Настройки DeskPad</string>
+    <string name="settings_cursor_scale">Размер системного курсора</string>
+    <string name="settings_touchpad_sensitivity">Чувствительность тачпада</string>
+    <string name="settings_touchpad_accel">Ускорение курсора на тачпаде</string>
+    <string name="settings_tap_to_click">Тап для клика (ЛКМ)</string>
+    <string name="settings_double_tap_drag">Двойной тап и удержание для drag</string>
+    <string name="settings_air_sensitivity">Чувствительность указки (Гиро)</string>
+    <string name="settings_air_deadzone">Фильтр дрожания руки (Deadzone)</string>
+    <string name="settings_air_deadzone_unit">%1$d мрад/с</string>
+    <string name="settings_air_roll">Компенсация наклона телефона (Roll)</string>
+    <string name="settings_air_glasses_comp">Компенсация поворота корпуса (IMU AR-очков)</string>
+    <string name="settings_air_scroll_left">Скроллбар слева (для левшей)</string>
+    <string name="settings_air_invert_y">Инвертировать вертикаль указки</string>
+    <string name="settings_scroll_speed">Скорость прокрутки</string>
+    <string name="settings_natural_scroll">Естественный скролл (тачпад)</string>
+    <string name="settings_auto_launch">Автозапуск при подключении экрана / очков</string>
+    <string name="settings_haptic">Виброотклик</string>
+    <string name="settings_keep_screen_on">Не выключать экран</string>
+
+    <string name="settings_imu_active">IMU активен: %1$s (поворот корпуса не смещает курсор)</string>
+    <string name="settings_imu_perm_needed">Найдены очки %1$s — разрешите доступ к USB-датчику IMU</string>
+    <string name="settings_imu_supported_hint">Поддерживаются VITURE, XREAL, Rokid и RayNeo (автоматически по USB-C)</string>
+    <string name="settings_imu_btn_allow">Разрешить доступ к IMU очков</string>
+</resources>

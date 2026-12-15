@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- External display / trackpad glass panel fill -->
+    <path android:pathData="M32.5,35 H75.5 A6.5,6.5 0 0 1 82,41.5 V64.5 A6.5,6.5 0 0 1 75.5,71 H32.5 A6.5,6.5 0 0 1 26,64.5 V41.5 A6.5,6.5 0 0 1 32.5,35 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="71"
+                android:startX="54"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#142C44"
+                    android:offset="0.0" />
+                <item
+                    android:color="#091321"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- External display crisp cyan rim -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32.5,35 H75.5 A6.5,6.5 0 0 1 82,41.5 V64.5 A6.5,6.5 0 0 1 75.5,71 H32.5 A6.5,6.5 0 0 1 26,64.5 V41.5 A6.5,6.5 0 0 1 32.5,35 Z"
+        android:strokeWidth="2.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="82"
+                android:endY="71"
+                android:startX="26"
+                android:startY="35"
+                android:type="linear">
+                <item
+                    android:color="#67E8F9"
+                    android:offset="0.0" />
+                <item
+                    android:color="#0EA5E9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle desktop window bar dots inside top-left of screen -->
+    <path
+        android:fillColor="#6667E8F9"
+        android:pathData="M32.5,41.2 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <path
+        android:fillColor="#4467E8F9"
+        android:pathData="M37.0,41.2 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+
+    <!-- Soft pointer focus glow around cursor tip -->
+    <path android:pathData="M49,46 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="49"
+                android:centerY="46"
+                android:gradientRadius="12"
+                android:type="radial">
+                <item
+                    android:color="#4022D3EE"
+                    android:offset="0.0" />
+                <item
+                    android:color="#0022D3EE"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp subtle target ring at cursor tip -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M49,46 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0"
+        android:strokeColor="#5967E8F9"
+        android:strokeWidth="1.2" />
+
+    <!-- Dark cutout border so pointer cleanly breaks across bottom screen bezel -->
+    <path
+        android:fillColor="#060B14"
+        android:pathData="M49,46 L49,71.5 L55.8,65.2 L61.4,75.8 L66.0,73.4 L60.4,62.8 L69.6,62.8 Z"
+        android:strokeColor="#060B14"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.6" />
+
+    <!-- Native geometric pointer arrow -->
+    <path android:pathData="M49,46 L49,71.5 L55.8,65.2 L61.4,75.8 L66.0,73.4 L60.4,62.8 L69.6,62.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="66"
+                android:endY="75.8"
+                android:startX="49"
+                android:startY="46"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#E0F7FA"
+                    android:offset="0.55" />
+                <item
+                    android:color="#67E8F9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

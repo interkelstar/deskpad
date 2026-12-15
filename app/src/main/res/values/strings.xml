@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DeskPad</string>
+
+    <!-- Status header & toolbar -->
+    <string name="status_bound_external">Bound to external display</string>
+    <string name="status_system_cursor">System cursor ready</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_setup_cursor">Set up cursor</string>
+    <string name="status_disconnected">Not connected</string>
+    <string name="status_no_external_display">No external display connected</string>
+
+    <string name="action_rotate">Rotate</string>
+    <string name="action_type">Type</string>
+    <string name="action_oled">OLED</string>
+    <string name="action_settings_short">Settings</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_connection">Cursor connection</string>
+    <string name="cd_switch_air_mouse">Switch to Air Mouse</string>
+    <string name="cd_remote_keyboard">Remote text input</string>
+    <string name="cd_return_portrait">Return to portrait</string>
+    <string name="cd_oled_dim">OLED dim mode</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_scroll">Scroll</string>
+    <string name="cd_exit_oled">Exit OLED mode</string>
+    <string name="cd_backspace">Backspace</string>
+    <string name="cd_hide_external_keyboard">Hide keyboard on external display</string>
+
+    <!-- Mode switcher -->
+    <string name="mode_touchpad">Touchpad</string>
+    <string name="mode_air_mouse">Air Mouse</string>
+
+    <!-- Touchpad surface -->
+    <string name="touchpad_drag_active">DRAG ACTIVE</string>
+    <string name="touchpad_hint">1 finger: move / tap • 2× tap + hold: drag • 2 fingers: scroll / right-click</string>
+
+    <!-- Air Mouse surface -->
+    <string name="air_status_clutched">PAUSED — REPOSITION HAND</string>
+    <string name="air_status_dragging">HOLDING LEFT CLICK (DRAG)</string>
+    <string name="air_status_idle">TAP OR HOLD TO CLICK</string>
+    <string name="air_hint">1 finger: left-click / drag • 2 fingers: right-click</string>
+    <string name="air_pause_hold">Pause (hold)</string>
+    <string name="air_center">Center</string>
+    <string name="air_imu_active">IMU • %1$s</string>
+    <string name="air_imu_allow">IMU • %1$s • Allow</string>
+
+    <!-- Accessibility conflict banner -->
+    <string name="a11y_conflict_title">Accessibility gesture conflict: %1$s</string>
+    <string name="a11y_conflict_subtitle">Tap to disable — otherwise Android cancels touch drags</string>
+
+    <!-- Remote keyboard bar -->
+    <string name="remote_kb_placeholder">Type or use voice dictation…</string>
+    <string name="remote_kb_paste">Paste</string>
+    <string name="remote_kb_send">Send + ↵</string>
+
+    <!-- Connection setup sheet -->
+    <string name="setup_title">System Cursor</string>
+    <string name="setup_driver_title">Built-in UHID Driver</string>
+    <string name="setup_driver_sub_bound">Kernel virtual mouse is active and locked to your external display. You can turn off Wireless Debugging now — it works offline until reboot.</string>
+    <string name="setup_driver_sub_ready">Driver is running and waiting for an external display (monitor, TV, or AR glasses). You can turn off Wireless Debugging now.</string>
+    <string name="setup_driver_sub_idle">True native Android system cursor without PC, root, or third-party apps. Pair once — after a phone reboot, just tap Start.</string>
+    <string name="setup_badge_bound">Bound</string>
+    <string name="setup_badge_ready">Ready</string>
+    <string name="setup_badge_active">Active</string>
+    <string name="setup_badge_stopped">Not running</string>
+    <string name="setup_btn_rebind">Rebind</string>
+    <string name="setup_btn_pair">Pair</string>
+    <string name="setup_btn_start">Start</string>
+    <string name="setup_btn_check">Check</string>
+    <string name="setup_btn_disconnect">Disconnect driver</string>
+    <string name="setup_steps_header">How to connect on any Android 12+ phone:</string>
+    <string name="setup_step_1">Connect to any Wi-Fi network (required by Android for Wireless Debugging) and tap Pair — Developer Options will open.</string>
+    <string name="setup_step_2">Enable Wireless Debugging → Pair device with pairing code, then enter the 6 digits in the DeskPad notification.</string>
+    <string name="setup_step_3">Once started, you can turn off both Wireless Debugging and Wi-Fi — the cursor works locally until reboot. After reboot, enable debugging for 5s and tap Start.</string>
+    <string name="setup_no_dev_options">No Developer Options? Tap here → About phone → tap Build number 7 times.</string>
+    <string name="setup_manual_show">Manual / PC (ADB)</string>
+    <string name="setup_manual_hide">Hide manual / ADB</string>
+    <string name="setup_field_port">Port</string>
+    <string name="setup_field_code">Code (6 digits)</string>
+    <string name="setup_btn_dev_options">Dev options</string>
+    <string name="setup_btn_pair_start">Pair &amp; Start</string>
+    <string name="setup_adb_pc_hint">Or launch from a computer via ADB:</string>
+    <string name="setup_btn_copy_adb">Copy ADB command</string>
+    <string name="setup_external_display_info">DeskPad automatically binds the virtual mouse to any external display (monitor, TV, or AR glasses) so the cursor never slips onto your phone screen, and restores system settings on disconnect.</string>
+
+    <!-- Pairing status messages -->
+    <string name="pairing_searching">Searching for pairing service… Open Wireless Debugging → Pair device with pairing code.</string>
+    <string name="pairing_found">Found port %1$d — enter the 6-digit code in the notification above!</string>
+    <string name="pairing_in_progress">Pairing…</string>
+    <string name="pairing_launching">Starting system cursor…</string>
+
+    <!-- Notifications & Toasts -->
+    <string name="notif_channel_name">DeskPad Pairing</string>
+    <string name="notif_channel_desc">Enter the 6-digit Wireless Debugging code to start the system cursor without a PC</string>
+    <string name="notif_searching_title">DeskPad is looking for Wireless Debugging</string>
+    <string name="notif_searching_text">Open Wireless Debugging → Pair device with pairing code</string>
+    <string name="notif_ready_title">Ready to pair</string>
+    <string name="notif_ready_text">Tap below and enter the 6-digit code shown on screen (port detected automatically)</string>
+    <string name="notif_input_label">Enter 6-digit code</string>
+    <string name="notif_action_enter_code">Enter 6-digit code</string>
+    <string name="notif_pairing_progress">Pairing (%1$s:%2$d)…</string>
+    <string name="notif_launching_progress">Starting system cursor (UHID driver)…</string>
+    <string name="notif_success_title">DeskPad is ready</string>
+    <string name="notif_success_text">System cursor started! You can turn off Wireless Debugging now.</string>
+    <string name="notif_pair_failed_title">Pairing failed</string>
+    <string name="notif_launch_failed_title">Failed to start driver</string>
+
+    <string name="toast_command_copied">Command copied</string>
+    <string name="toast_allow_notifications">Allow notifications to enter the code from the shade, or enter it manually below</string>
+    <string name="toast_enable_dev_options">Enable Developer Options first: tap Build number 7 times</string>
+
+    <!-- Errors -->
+    <string name="err_nsd_unavailable">NsdManager unavailable</string>
+    <string name="err_mdns_start_failed">Failed to start pairing discovery (%1$d)</string>
+    <string name="err_mdns_exception">mDNS error: %1$s</string>
+    <string name="err_invalid_port">Invalid pairing port: %1$d</string>
+    <string name="err_invalid_code">Pairing code must be 6 digits</string>
+    <string name="err_pair_rejected">Pairing failed. Double-check the 6-digit code.</string>
+    <string name="err_pair_exception">Pairing error: %1$s</string>
+    <string name="err_adb_connect_failed">Could not connect to Wireless Debugging. Turn it on in Developer Options (Wi-Fi required) and pair once if needed.</string>
+    <string name="err_daemon_port_timeout">Launch command sent, but the driver did not open its port. Try tapping Start again.</string>
+    <string name="err_daemon_launch_exception">Driver launch error: %1$s</string>
+    <string name="err_usb_open_failed">Could not open USB interface</string>
+    <string name="err_usb_imu_not_found">IMU HID interface not found</string>
+    <string name="err_usb_read_failed">IMU read error</string>
+    <string name="err_uhid_unavailable">UHID driver is running, but /dev/uhid is unavailable</string>
+    <string name="err_daemon_not_running">Built-in UHID driver is not running</string>
+    <string name="driver_detail_bound">UHID • Bound to external display</string>
+    <string name="driver_detail_ready">Built-in UHID • System cursor</string>
+    <string name="external_display_fallback">External display #%1$d</string>
+    <string name="glasses_fallback_name">AR Glasses</string>
+
+    <!-- Settings sheet -->
+    <string name="settings_title">DeskPad Settings</string>
+    <string name="settings_cursor_scale">System cursor size</string>
+    <string name="settings_touchpad_sensitivity">Touchpad sensitivity</string>
+    <string name="settings_touchpad_accel">Touchpad pointer acceleration</string>
+    <string name="settings_tap_to_click">Tap to left-click</string>
+    <string name="settings_double_tap_drag">Double-tap and hold to drag</string>
+    <string name="settings_air_sensitivity">Air Mouse sensitivity (Gyro)</string>
+    <string name="settings_air_deadzone">Hand tremor filter (Deadzone)</string>
+    <string name="settings_air_deadzone_unit">%1$d mrad/s</string>
+    <string name="settings_air_roll">Phone tilt compensation (Roll)</string>
+    <string name="settings_air_glasses_comp">Body-turn compensation (AR Glasses IMU)</string>
+    <string name="settings_air_scroll_left">Scrollbar on left (left-handed)</string>
+    <string name="settings_air_invert_y">Invert Air Mouse vertical axis</string>
+    <string name="settings_scroll_speed">Scroll speed</string>
+    <string name="settings_natural_scroll">Natural scrolling (touchpad)</string>
+    <string name="settings_auto_launch">Auto-open when external display connects</string>
+    <string name="settings_haptic">Haptic feedback</string>
+    <string name="settings_keep_screen_on">Keep phone screen on</string>
+
+    <string name="settings_imu_active">IMU active: %1$s (turning your body keeps cursor steady)</string>
+    <string name="settings_imu_perm_needed">Detected %1$s — grant USB permission to read IMU</string>
+    <string name="settings_imu_supported_hint">Supports VITURE, XREAL, Rokid &amp; RayNeo (activates automatically over USB-C)</string>
+    <string name="settings_imu_btn_allow">Allow glasses IMU access</string>
+</resources>

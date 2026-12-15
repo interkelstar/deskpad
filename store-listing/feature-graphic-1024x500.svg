@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <defs>
+    <radialGradient id="bannerBg" cx="260" cy="240" r="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F2942" />
+      <stop offset="52%" stop-color="#07111D" />
+      <stop offset="100%" stop-color="#04070D" />
+    </radialGradient>
+    <radialGradient id="rightGlow" cx="810" cy="250" r="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.16" />
+      <stop offset="65%" stop-color="#0EA5E9" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#04070D" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="iconBg" cx="54" cy="46" r="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#13314D" />
+      <stop offset="58%" stop-color="#081321" />
+      <stop offset="100%" stop-color="#05080F" />
+    </radialGradient>
+    <linearGradient id="panelFill" x1="54" y1="35" x2="54" y2="71" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#142C44" />
+      <stop offset="100%" stop-color="#091321" />
+    </linearGradient>
+    <linearGradient id="panelRim" x1="26" y1="35" x2="82" y2="71" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#0EA5E9" />
+    </linearGradient>
+    <linearGradient id="arrowFill" x1="49" y1="46" x2="66" y2="75.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="55%" stop-color="#E0F7FA" />
+      <stop offset="100%" stop-color="#67E8F9" />
+    </linearGradient>
+    <linearGradient id="screenGrad" x1="630" y1="90" x2="960" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#132B45" />
+      <stop offset="100%" stop-color="#08121E" />
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="630" y1="90" x2="960" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <clipPath id="squircleClip">
+      <rect x="0" y="0" width="96" height="96" rx="24" ry="24" />
+    </clipPath>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1024" height="500" fill="url(#bannerBg)" />
+  <rect width="1024" height="500" fill="url(#rightGlow)" />
+
+  <!-- Subtle tech dot grid -->
+  <g fill="#67E8F9" fill-opacity="0.06">
+    <circle cx="620" cy="70" r="2" /><circle cx="660" cy="70" r="2" /><circle cx="700" cy="70" r="2" /><circle cx="740" cy="70" r="2" /><circle cx="780" cy="70" r="2" /><circle cx="820" cy="70" r="2" /><circle cx="860" cy="70" r="2" /><circle cx="900" cy="70" r="2" /><circle cx="940" cy="70" r="2" />
+    <circle cx="620" cy="430" r="2" /><circle cx="660" cy="430" r="2" /><circle cx="700" cy="430" r="2" /><circle cx="740" cy="430" r="2" /><circle cx="780" cy="430" r="2" /><circle cx="820" cy="430" r="2" /><circle cx="860" cy="430" r="2" /><circle cx="900" cy="430" r="2" /><circle cx="940" cy="430" r="2" />
+  </g>
+
+  <!-- Left column: App Icon + Title + Subtitle + Feature Pills -->
+  <g transform="translate(72, 92)">
+    <g clip-path="url(#squircleClip)">
+      <svg width="96" height="96" viewBox="15 15 78 78">
+        <rect x="0" y="0" width="108" height="108" fill="url(#iconBg)" />
+        <path d="M32.5,35 H75.5 A6.5,6.5 0 0 1 82,41.5 V64.5 A6.5,6.5 0 0 1 75.5,71 H32.5 A6.5,6.5 0 0 1 26,64.5 V41.5 A6.5,6.5 0 0 1 32.5,35 Z" fill="url(#panelFill)" />
+        <path d="M32.5,35 H75.5 A6.5,6.5 0 0 1 82,41.5 V64.5 A6.5,6.5 0 0 1 75.5,71 H32.5 A6.5,6.5 0 0 1 26,64.5 V41.5 A6.5,6.5 0 0 1 32.5,35 Z" fill="none" stroke="url(#panelRim)" stroke-width="2.8" />
+        <circle cx="32.5" cy="41.2" r="1.4" fill="#67E8F9" fill-opacity="0.4" />
+        <circle cx="37.0" cy="41.2" r="1.4" fill="#67E8F9" fill-opacity="0.27" />
+        <circle cx="49" cy="46" r="6.5" fill="none" stroke="#67E8F9" stroke-opacity="0.35" stroke-width="1.2" />
+        <path d="M49,46 L49,71.5 L55.8,65.2 L61.4,75.8 L66.0,73.4 L60.4,62.8 L69.6,62.8 Z" fill="#060B14" stroke="#060B14" stroke-width="4.6" stroke-linejoin="round" />
+        <path d="M49,46 L49,71.5 L55.8,65.2 L61.4,75.8 L66.0,73.4 L60.4,62.8 L69.6,62.8 Z" fill="url(#arrowFill)" />
+      </svg>
+    </g>
+    <rect x="0.75" y="0.75" width="94.5" height="94.5" rx="23.5" ry="23.5" fill="none" stroke="#67E8F9" stroke-opacity="0.35" stroke-width="1.5" />
+  </g>
+
+  <text x="192" y="142" fill="#FFFFFF" font-family="Ubuntu Sans, Ubuntu, DejaVu Sans, sans-serif" font-size="60" font-weight="700" letter-spacing="-1">DeskPad</text>
+  <text x="194" y="180" fill="#67E8F9" font-family="Ubuntu Sans, Ubuntu, DejaVu Sans, sans-serif" font-size="19.5" font-weight="500">Native System Cursor for External Displays</text>
+
+  <text x="74" y="256" fill="#CBD5E1" font-family="Ubuntu Sans, Ubuntu, DejaVu Sans, sans-serif" font-size="23" font-weight="400">Turn your Android phone into a precision</text>
+  <text x="74" y="290" fill="#CBD5E1" font-family="Ubuntu Sans, Ubuntu, DejaVu Sans, sans-serif" font-size="23" font-weight="400">Touchpad, Gyro Air Mouse &amp; Remote Keyboard.</text>
+
+  <!-- Feature pills -->
+  <g font-family="Ubuntu Sans, Ubuntu, DejaVu Sans, sans-serif" font-size="16" font-weight="500">
+    <rect x="74" y="336" width="166" height="38" rx="19" fill="#0C2238" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1.2" />
+    <text x="157" y="361" fill="#E0F7FA" text-anchor="middle">True UHID Cursor</text>
+
+    <rect x="254" y="336" width="150" height="38" rx="19" fill="#0C2238" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1.2" />
+    <text x="329" y="361" fill="#E0F7FA" text-anchor="middle">No PC • No Root</text>
+
+    <rect x="418" y="336" width="168" height="38" rx="19" fill="#0C2238" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1.2" />
+    <text x="502" y="361" fill="#E0F7FA" text-anchor="middle">AR Glasses IMU</text>
+  </g>
+
+  <text x="74" y="420" fill="#64748B" font-family="Ubuntu Sans, Ubuntu, DejaVu Sans, sans-serif" font-size="15">Supports USB-C Monitors, HDMI TVs, VITURE, XREAL, Rokid &amp; RayNeo</text>
+
+  <!-- Right side: Stylized External Display + Phone Touchpad Illustration -->
+  <!-- External Display -->
+  <g transform="translate(648, 92)">
+    <rect x="0" y="0" width="320" height="206" rx="18" fill="url(#screenGrad)" stroke="url(#rimGrad)" stroke-width="3" />
+    <!-- Top bar dots -->
+    <circle cx="24" cy="22" r="4" fill="#67E8F9" fill-opacity="0.5" />
+    <circle cx="38" cy="22" r="4" fill="#67E8F9" fill-opacity="0.3" />
+    <circle cx="52" cy="22" r="4" fill="#67E8F9" fill-opacity="0.2" />
+    <!-- Subtle window mockups inside external display -->
+    <rect x="22" y="42" width="174" height="118" rx="10" fill="#0E2237" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="1.2" />
+    <rect x="208" y="42" width="90" height="54" rx="10" fill="#0E2237" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="1.2" />
+    <rect x="208" y="106" width="90" height="54" rx="10" fill="#0E2237" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="1.2" />
+    <!-- Taskbar -->
+    <rect x="86" y="176" width="148" height="14" rx="7" fill="#1E3A5F" fill-opacity="0.7" />
+    <!-- Target glow & native cursor on external display -->
+    <circle cx="156" cy="96" r="24" fill="#22D3EE" fill-opacity="0.16" />
+    <circle cx="156" cy="96" r="13" fill="none" stroke="#67E8F9" stroke-opacity="0.45" stroke-width="1.5" />
+    <g transform="translate(156, 96) scale(1.6)">
+      <path d="M0,0 L0,25.5 L6.8,19.2 L12.4,29.8 L17.0,27.4 L11.4,16.8 L20.6,16.8 Z" fill="#05080F" stroke="#05080F" stroke-width="3.6" stroke-linejoin="round" />
+      <path d="M0,0 L0,25.5 L6.8,19.2 L12.4,29.8 L17.0,27.4 L11.4,16.8 L20.6,16.8 Z" fill="#FFFFFF" />
+    </g>
+  </g>
+
+  <!-- Connecting signal line from phone to display -->
+  <line x1="808" y1="326" x2="808" y2="298" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="4 4" />
+
+  <!-- Phone in Landscape Touchpad Mode below display -->
+  <g transform="translate(714, 326)">
+    <rect x="0" y="0" width="188" height="104" rx="18" fill="#07101C" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="2.2" />
+    <rect x="10" y="10" width="168" height="84" rx="11" fill="#0B1829" stroke="#22D3EE" stroke-opacity="0.18" stroke-width="1" />
+    <!-- Touch ripple on phone trackpad -->
+    <circle cx="104" cy="54" r="18" fill="#22D3EE" fill-opacity="0.14" />
+    <circle cx="104" cy="54" r="8" fill="#67E8F9" fill-opacity="0.7" />
+    <!-- Subtle motion trail -->
+    <path d="M68,66 Q86,62 104,54" fill="none" stroke="#67E8F9" stroke-opacity="0.5" stroke-width="2.2" stroke-linecap="round" />
+  </g>
+</svg>

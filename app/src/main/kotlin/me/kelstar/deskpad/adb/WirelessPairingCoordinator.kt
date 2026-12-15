@@ -1,0 +1,282 @@
+package me.kelstar.deskpad.adb
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
+import me.kelstar.deskpad.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+sealed interface WirelessPairingState {
+    data object Idle : WirelessPairingState
+    data object SearchingPairingService : WirelessPairingState
+    data class PairingServiceFound(val host: String, val port: Int) : WirelessPairingState
+    data object PairingInProgress : WirelessPairingState
+    data object LaunchingDaemon : WirelessPairingState
+    data class Success(val message: String) : WirelessPairingState
+    data class Error(val message: String) : WirelessPairingState
+}
+
+/**
+ * Discovers Android's local Wireless Debugging pairing service (_adb-tls-pairing._tcp) via NsdManager
+ * and shows a Direct Reply notification so the user can enter the 6-digit pairing code directly
+ * while viewing Android's Developer Options without leaving the pairing dialog.
+ */
+object WirelessPairingCoordinator {
+    const val CHANNEL_ID = "deskpad_wireless_pairing"
+    const val NOTIFICATION_ID = 7104
+    const val ACTION_SUBMIT_CODE = "me.kelstar.deskpad.action.SUBMIT_PAIRING_CODE"
+    const val KEY_PAIRING_CODE = "pairing_code"
+    const val EXTRA_HOST = "host"
+    const val EXTRA_PORT = "port"
+
+    private const val TAG = "WirelessPairing"
+    private const val SERVICE_TYPE_PAIRING = "_adb-tls-pairing._tcp."
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _state = MutableStateFlow<WirelessPairingState>(WirelessPairingState.Idle)
+    val state: StateFlow<WirelessPairingState> = _state.asStateFlow()
+
+    @Volatile
+    private var nsdManager: NsdManager? = null
+
+    @Volatile
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+
+    @Volatile
+    private var onDaemonStartedCallback: (() -> Unit)? = null
+
+    fun setOnDaemonStartedCallback(callback: (() -> Unit)?) {
+        onDaemonStartedCallback = callback
+    }
+
+    fun startNotificationPairingFlow(context: Context) {
+        val appCtx = context.applicationContext
+        ensureNotificationChannel(appCtx)
+        stopDiscovery()
+
+        _state.value = WirelessPairingState.SearchingPairingService
+        showSearchingNotification(appCtx)
+
+        val nsd = appCtx.getSystemService(NsdManager::class.java) ?: run {
+            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_nsd_unavailable))
+            return
+        }
+        nsdManager = nsd
+
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {
+                Log.i(TAG, "mDNS discovery started for $regType")
+            }
+
+            override fun onServiceFound(service: NsdServiceInfo) {
+                Log.i(TAG, "Found pairing service: ${service.serviceName}")
+                @Suppress("DEPRECATION")
+                nsd.resolveService(service, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        Log.w(TAG, "Resolve failed ($errorCode) for ${serviceInfo.serviceName}")
+                    }
+
+                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                        @Suppress("DEPRECATION")
+                        val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
+                        val port = serviceInfo.port
+                        if (port > 0) {
+                            Log.i(TAG, "Resolved pairing service: $host:$port")
+                            _state.value = WirelessPairingState.PairingServiceFound(host, port)
+                            showCodeInputNotification(appCtx, host, port)
+                        }
+                    }
+                })
+            }
+
+            override fun onServiceLost(service: NsdServiceInfo) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.e(TAG, "Start discovery failed: $errorCode")
+                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_start_failed, errorCode))
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+        }
+
+        discoveryListener = listener
+        try {
+            nsd.discoverServices(SERVICE_TYPE_PAIRING, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (e: Throwable) {
+            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
+        }
+    }
+
+    fun stopDiscovery() {
+        val nsd = nsdManager
+        val listener = discoveryListener
+        discoveryListener = null
+        if (nsd != null && listener != null) {
+            runCatching { nsd.stopServiceDiscovery(listener) }
+        }
+    }
+
+    fun pairAndStartDaemon(context: Context, host: String, port: Int, code: String) {
+        val appCtx = context.applicationContext
+        ensureNotificationChannel(appCtx)
+        stopDiscovery()
+
+        scope.launch {
+            _state.value = WirelessPairingState.PairingInProgress
+            showProgressNotification(appCtx, appCtx.getString(R.string.notif_pairing_progress, host, port))
+
+            val manager = DeskPadAdbManager.getInstance(appCtx)
+            val pairResult = manager.pair(host, port, code)
+            if (pairResult.isFailure) {
+                val err = pairResult.exceptionOrNull()?.message ?: appCtx.getString(R.string.notif_pair_failed_title)
+                _state.value = WirelessPairingState.Error(err)
+                showResultNotification(appCtx, appCtx.getString(R.string.notif_pair_failed_title), err)
+                return@launch
+            }
+
+            // Give adbd a short moment after fresh pairing to advertise _adb-tls-connect._tcp
+            delay(400L)
+            launchDaemonInternal(appCtx, manager)
+        }
+    }
+
+    fun startDaemonOnly(context: Context) {
+        val appCtx = context.applicationContext
+        ensureNotificationChannel(appCtx)
+        scope.launch {
+            val manager = DeskPadAdbManager.getInstance(appCtx)
+            launchDaemonInternal(appCtx, manager)
+        }
+    }
+
+    private suspend fun launchDaemonInternal(appCtx: Context, manager: DeskPadAdbManager) {
+        _state.value = WirelessPairingState.LaunchingDaemon
+        showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
+
+        val startResult = manager.startDaemon()
+        if (startResult.isSuccess) {
+            val msg = appCtx.getString(R.string.notif_success_text)
+            _state.value = WirelessPairingState.Success(msg)
+            showResultNotification(appCtx, appCtx.getString(R.string.notif_success_title), msg)
+            onDaemonStartedCallback?.invoke()
+        } else {
+            val err = startResult.exceptionOrNull()?.message ?: appCtx.getString(R.string.notif_launch_failed_title)
+            _state.value = WirelessPairingState.Error(err)
+            showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), err)
+        }
+    }
+
+    private fun ensureNotificationChannel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            context.getString(R.string.notif_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = context.getString(R.string.notif_channel_desc)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun showSearchingNotification(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle(context.getString(R.string.notif_searching_title))
+            .setContentText(context.getString(R.string.notif_searching_text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+
+    private fun showCodeInputNotification(context: Context, host: String, port: Int) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
+            .setLabel(context.getString(R.string.notif_input_label))
+            .build()
+
+        val intent = Intent(context, WirelessPairingReceiver::class.java).apply {
+            action = ACTION_SUBMIT_CODE
+            putExtra(EXTRA_HOST, host)
+            putExtra(EXTRA_PORT, port)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val pendingIntent = PendingIntent.getBroadcast(context, 0, intent, flags)
+
+        val action = NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            context.getString(R.string.notif_action_enter_code),
+            pendingIntent,
+        )
+            .addRemoteInput(remoteInput)
+            .build()
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle(context.getString(R.string.notif_ready_title))
+            .setContentText(context.getString(R.string.notif_ready_text))
+            .addAction(action)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+
+    private fun showProgressNotification(context: Context, text: String) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(text)
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .build()
+        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+
+    private fun showResultNotification(context: Context, title: String, text: String) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+}
+
+class WirelessPairingReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != WirelessPairingCoordinator.ACTION_SUBMIT_CODE) return
+        val results = RemoteInput.getResultsFromIntent(intent) ?: return
+        val code = results.getCharSequence(WirelessPairingCoordinator.KEY_PAIRING_CODE)?.toString()
+            ?: return
+        val host = intent.getStringExtra(WirelessPairingCoordinator.EXTRA_HOST) ?: "127.0.0.1"
+        val port = intent.getIntExtra(WirelessPairingCoordinator.EXTRA_PORT, -1)
+        if (port > 0) {
+            WirelessPairingCoordinator.pairAndStartDaemon(context, host, port, code)
+        }
+    }
+}
