@@ -1,8 +1,20 @@
 # DeskPad (`me.kelstar.deskpad`)
 
+![DeskPad Banner](store-listing/feature-graphic-1024x500.png)
+
 Turn any Android 12+ phone into a **native system cursor controller** (Touchpad + Gyroscope Air Mouse + Remote Keyboard / Voice Dictation) for **any external display** — AR glasses, USB-C portable monitors, or HDMI TVs in Android Desktop Mode — with **zero PC, zero root, and zero third-party apps**.
 
 *Русская версия ниже / Russian summary below.*
+
+## Screenshots
+
+| Touchpad | Air Mouse + AR Glasses IMU | Settings | Built-in UHID Setup |
+| :---: | :---: | :---: | :---: |
+| <img src="store-listing/screenshots/01-touchpad.png" width="190" alt="Touchpad" /> | <img src="store-listing/screenshots/02-air-mouse.png" width="190" alt="Air Mouse" /> | <img src="store-listing/screenshots/03-settings.png" width="190" alt="Settings" /> | <img src="store-listing/screenshots/04-setup.png" width="190" alt="System Cursor Setup" /> |
+
+## Download
+
+Grab the latest signed APK from [**GitHub Releases**](https://github.com/interkelstar/deskpad/releases/latest) (also works with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates).
 
 ---
 
@@ -51,3 +63,8 @@ Turn any Android 12+ phone into a **native system cursor controller** (Touchpad 
 ```bash
 ./gradlew testDebugUnitTest assembleRelease
 ```
+
+## Privacy & License
+
+- **Privacy Policy:** [PRIVACY.md](PRIVACY.md) (100% offline, zero analytics, zero data collection)
+- **License:** [MIT](LICENSE)
