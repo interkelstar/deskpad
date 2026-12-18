@@ -237,7 +237,19 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startLocalDaemonViaWirelessAdb() {
-        WirelessPairingCoordinator.startDaemonOnly(getApplication())
+        viewModelScope.launch {
+            // First try connecting directly to an already-running local UHID daemon (works 100% offline
+            // with zero Wi-Fi — e.g. in a car or airplane!). Only fall back to Wireless Debugging ADB
+            // when the daemon genuinely isn't running (such as after a phone reboot).
+            val localResult = localDaemonDriver.connect()
+            if (localResult.isSuccess) {
+                localDaemonDriver.setSystemPointerScale(_uiState.value.settings.cursorScale)
+                localDaemonDriver.setAutoLaunchOnExternalDisplay(_uiState.value.settings.autoLaunchOnConnect)
+                WirelessPairingCoordinator.clearError()
+                return@launch
+            }
+            WirelessPairingCoordinator.startDaemonOnly(getApplication())
+        }
     }
 
     fun rebindExternalDisplay() {
@@ -283,7 +295,8 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppResumed() {
         refreshSystemStatuses()
-        if (_uiState.value.driverState !is DriverState.Ready && _uiState.value.driverState !is DriverState.Connecting) {
+        val liveState = localDaemonDriver.state.value
+        if (liveState !is DriverState.Ready && liveState !is DriverState.Connecting) {
             connectDaemon()
         }
         syncAirMouseSensorState()

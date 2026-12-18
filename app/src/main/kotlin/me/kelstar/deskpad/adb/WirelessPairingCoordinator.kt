@@ -125,6 +125,12 @@ object WirelessPairingCoordinator {
         }
     }
 
+    fun clearError() {
+        if (_state.value is WirelessPairingState.Error) {
+            _state.value = WirelessPairingState.Idle
+        }
+    }
+
     fun stopDiscovery() {
         val nsd = nsdManager
         val listener = discoveryListener

@@ -13,6 +13,7 @@ import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -59,6 +60,13 @@ object UhidDaemonMain {
     @Volatile
     private var lastObservedExternalDisplayId: Int? = null
 
+    @Volatile
+    private var daemonRunning: Boolean = true
+
+    @Volatile
+    private var activeClientSocket: Socket? = null
+
+    private val clientSeq = AtomicInteger(0)
     private val lastWakePingMs = AtomicLong(0L)
     private val bgExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "deskpad-daemon-bg").apply { isDaemon = true }
@@ -135,17 +143,44 @@ object UhidDaemonMain {
         println("[DeskPadDaemon] Ready (boundExternal=$isBoundToExternalDisplay, displayId=$boundExternalDisplayId, mouseOpen=${mouse.isOpen}). Waiting for DeskPad connections...")
         System.out.flush()
         try {
-            var running = true
-            while (running) {
+            while (daemonRunning) {
                 val client: Socket = serverSocket.accept()
                 client.tcpNoDelay = true
+                // Immediately close any stale previous client socket so reconnects never block
+                // waiting in the TCP accept backlog (e.g. after app resume or auto-launch).
+                val previous = activeClientSocket
+                activeClientSocket = client
+                if (previous != null && previous !== client) {
+                    try {
+                        previous.close()
+                    } catch (_: Throwable) {
+                    }
+                }
                 println("[DeskPadDaemon] Client connected from ${client.remoteSocketAddress}")
                 System.out.flush()
-                running = handleClient(client, mouse)
+                val worker = Thread({
+                    val keepRunning = handleClient(client, mouse)
+                    if (!keepRunning) {
+                        daemonRunning = false
+                        try {
+                            serverSocket.close()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }, "deskpad-client-${clientSeq.incrementAndGet()}")
+                worker.isDaemon = true
+                worker.start()
             }
         } catch (e: Throwable) {
-            System.err.println("[DeskPadDaemon] Stopped: ${e.message}")
+            if (daemonRunning) {
+                System.err.println("[DeskPadDaemon] Stopped: ${e.message}")
+            }
         } finally {
+            try {
+                activeClientSocket?.close()
+            } catch (_: Throwable) {
+            }
+            activeClientSocket = null
             try {
                 serverSocket.close()
             } catch (_: Throwable) {
@@ -397,17 +432,24 @@ object UhidDaemonMain {
             }
             true
         } catch (_: EOFException) {
-            if (mouse.isOpen) {
+            if (activeClientSocket === client && mouse.isOpen) {
                 mouse.sendReport(0, 0, 0, 0, 0)
             }
             true
         } catch (e: Throwable) {
-            System.err.println("[DeskPadDaemon] Client error: ${e.javaClass.simpleName}: ${e.message}")
-            System.err.flush()
-            if (mouse.isOpen) {
-                mouse.sendReport(0, 0, 0, 0, 0)
+            val replaced = activeClientSocket !== client
+            if (!replaced) {
+                System.err.println("[DeskPadDaemon] Client error: ${e.javaClass.simpleName}: ${e.message}")
+                System.err.flush()
+                if (mouse.isOpen) {
+                    mouse.sendReport(0, 0, 0, 0, 0)
+                }
             }
             true
+        } finally {
+            if (activeClientSocket === client) {
+                activeClientSocket = null
+            }
         }
     }
 

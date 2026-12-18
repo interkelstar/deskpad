@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
@@ -58,6 +60,7 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
         Thread(r, "deskpad-uhid-tx").apply { isDaemon = true }
     }
 
+    private val connectMutex = Mutex()
     private val moveAccumulator = SubpixelAccumulator()
     private val scrollAccumulator = SubpixelAccumulator()
 
@@ -73,41 +76,53 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
     @Volatile
     private var buttonMask: Int = 0
 
+    val isActivelyConnected: Boolean
+        get() = socket?.let { it.isConnected && !it.isClosed } == true &&
+            _state.value is DriverState.Ready
+
     override suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
-        _state.value = DriverState.Connecting
-        disconnectQuietly()
-        moveAccumulator.reset()
-        scrollAccumulator.reset()
-        buttonMask = 0
-
-        try {
-            val s = Socket()
-            s.tcpNoDelay = true
-            s.connect(InetSocketAddress(UhidProtocol.DAEMON_TCP_HOST, UhidProtocol.DAEMON_TCP_PORT), 1_500)
-            s.soTimeout = 4_000
-            val out = s.getOutputStream()
-            val inp = s.getInputStream()
-
-            // Ask daemon to bind to external display (if connected) and return status
-            out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_REBIND_EXTERNAL_DISPLAY))
-            out.flush()
-            val ack = inp.read()
-            if (ack != UhidProtocol.ACK_READY_UNBOUND && ack != UhidProtocol.ACK_READY_BOUND_EXTERNAL) {
-                s.close()
-                val msg = appContext.getString(R.string.err_uhid_unavailable)
-                _state.value = DriverState.Error(msg)
-                return@withContext Result.failure(IllegalStateException(msg))
+        connectMutex.withLock {
+            if (isActivelyConnected) {
+                return@withLock Result.success(Unit)
             }
-            s.soTimeout = 0
-            socket = s
-            output = out
-            input = inp
-            updateReadyState(ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL)
-            Result.success(Unit)
-        } catch (e: Throwable) {
-            val msg = appContext.getString(R.string.err_daemon_not_running)
-            _state.value = DriverState.Error(msg)
-            Result.failure(e)
+            _state.value = DriverState.Connecting
+            disconnectQuietly()
+            moveAccumulator.reset()
+            scrollAccumulator.reset()
+            buttonMask = 0
+
+            var candidateSocket: Socket? = null
+            try {
+                val s = Socket()
+                candidateSocket = s
+                s.tcpNoDelay = true
+                s.connect(InetSocketAddress(UhidProtocol.DAEMON_TCP_HOST, UhidProtocol.DAEMON_TCP_PORT), 1_500)
+                s.soTimeout = 8_000
+                val out = s.getOutputStream()
+                val inp = s.getInputStream()
+
+                // Ask daemon to bind to external display (if connected) and return status
+                out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_REBIND_EXTERNAL_DISPLAY))
+                out.flush()
+                val ack = inp.read()
+                if (ack != UhidProtocol.ACK_READY_UNBOUND && ack != UhidProtocol.ACK_READY_BOUND_EXTERNAL) {
+                    runCatching { s.close() }
+                    val msg = appContext.getString(R.string.err_uhid_unavailable)
+                    _state.value = DriverState.Error(msg)
+                    return@withLock Result.failure(IllegalStateException(msg))
+                }
+                s.soTimeout = 0
+                socket = s
+                output = out
+                input = inp
+                updateReadyState(ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL)
+                Result.success(Unit)
+            } catch (e: Throwable) {
+                runCatching { candidateSocket?.close() }
+                val msg = appContext.getString(R.string.err_daemon_not_running)
+                _state.value = DriverState.Error(msg)
+                Result.failure(e)
+            }
         }
     }
 
@@ -117,7 +132,7 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
             val out = output ?: return@execute
             val inp = input ?: return@execute
             try {
-                s.soTimeout = 4_000
+                s.soTimeout = 8_000
                 out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_REBIND_EXTERNAL_DISPLAY))
                 out.flush()
                 val ack = inp.read()
