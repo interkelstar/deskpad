@@ -59,8 +59,8 @@
     <!-- Connection setup sheet -->
     <string name="setup_title">System Cursor</string>
     <string name="setup_driver_title">Built-in UHID Driver</string>
-    <string name="setup_driver_sub_bound">Kernel virtual mouse is active and locked to your external display. You can turn off Wireless Debugging now — it works offline until reboot.</string>
-    <string name="setup_driver_sub_ready">Driver is running and waiting for an external display (monitor, TV, or AR glasses). You can turn off Wireless Debugging now.</string>
+    <string name="setup_driver_sub_bound">Kernel virtual mouse is active and locked to your external display. You can turn off Wireless Debugging &amp; Wi-Fi now — keep USB Debugging ON so Android keeps the driver alive offline until reboot.</string>
+    <string name="setup_driver_sub_ready">Driver is running and waiting for an external display (monitor, TV, or AR glasses). Keep USB Debugging ON so you can safely turn off Wireless Debugging &amp; Wi-Fi.</string>
     <string name="setup_driver_sub_idle">True native Android system cursor without PC, root, or third-party apps. Pair once — after a phone reboot, just tap Start.</string>
     <string name="setup_badge_bound">Bound</string>
     <string name="setup_badge_ready">Ready</string>
@@ -68,13 +68,14 @@
     <string name="setup_badge_stopped">Not running</string>
     <string name="setup_btn_rebind">Rebind</string>
     <string name="setup_btn_pair">Pair</string>
+    <string name="setup_btn_repair">Re-pair via Wireless Debugging</string>
     <string name="setup_btn_start">Start</string>
     <string name="setup_btn_check">Check</string>
     <string name="setup_btn_disconnect">Disconnect driver</string>
     <string name="setup_steps_header">How to connect on any Android 12+ phone:</string>
-    <string name="setup_step_1">Connect to any Wi-Fi network (required by Android for Wireless Debugging) and tap Pair — Developer Options will open.</string>
-    <string name="setup_step_2">Enable Wireless Debugging → Pair device with pairing code, then enter the 6 digits in the DeskPad notification.</string>
-    <string name="setup_step_3">Once started, you can turn off both Wireless Debugging and Wi-Fi — the cursor works locally until reboot. After reboot, enable debugging for 5s and tap Start.</string>
+    <string name="setup_step_1">Enable USB Debugging and leave it ON (it never exposes network ports, and keeps Android from stopping the driver offline). Connect to any Wi-Fi network and tap Pair.</string>
+    <string name="setup_step_2">Turn on Wireless Debugging → Pair device with pairing code, then enter the 6 digits inside the DeskPad notification.</string>
+    <string name="setup_step_3">Once started, you can turn off Wireless Debugging and Wi-Fi right away — the cursor keeps working offline until reboot as long as USB Debugging stays ON. After reboot, enable Wireless Debugging for 5s and tap Start.</string>
     <string name="setup_no_dev_options">No Developer Options? Tap here → About phone → tap Build number 7 times.</string>
     <string name="setup_manual_show">Manual / PC (ADB)</string>
     <string name="setup_manual_hide">Hide manual / ADB</string>
@@ -104,7 +105,7 @@
     <string name="notif_pairing_progress">Pairing (%1$s:%2$d)…</string>
     <string name="notif_launching_progress">Starting system cursor (UHID driver)…</string>
     <string name="notif_success_title">DeskPad is ready</string>
-    <string name="notif_success_text">System cursor started! You can turn off Wireless Debugging now.</string>
+    <string name="notif_success_text">System cursor started! You can turn off Wireless Debugging now (keep USB Debugging ON).</string>
     <string name="notif_pair_failed_title">Pairing failed</string>
     <string name="notif_launch_failed_title">Failed to start driver</string>
 

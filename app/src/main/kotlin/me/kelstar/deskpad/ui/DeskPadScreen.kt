@@ -99,7 +99,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -1561,27 +1564,25 @@ private fun ConnectionSetupSheet(
                     )
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        if (primaryIsPair) {
-                            onStartLocalDaemonViaWirelessAdb()
-                        } else {
-                            onStartNotificationPairing()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = if (primaryIsPair) Icons.Rounded.PlayArrow else Icons.Rounded.Wifi,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (primaryIsPair) stringResource(R.string.setup_btn_start)
-                        else stringResource(R.string.setup_btn_pair),
-                        fontSize = 12.sp,
-                    )
+                // Only show a secondary Start button alongside Pair for first-time users
+                // (e.g. if they started via PC ADB). Once paired or running, hide Pair from
+                // the primary row so users aren't misled into re-pairing every time.
+                if (primaryIsPair) {
+                    OutlinedButton(
+                        onClick = onStartLocalDaemonViaWirelessAdb,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            stringResource(R.string.setup_btn_start),
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             }
 
@@ -1636,6 +1637,16 @@ private fun ConnectionSetupSheet(
             if (showAdvancedManual) {
                 Spacer(Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.hasPairedOnce || isDaemonReady) {
+                        OutlinedButton(
+                            onClick = onStartNotificationPairing,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.setup_btn_repair), fontSize = 12.sp)
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = manualPort,
@@ -1746,16 +1757,23 @@ private fun SetupStepRow(step: String, text: String) {
     ) {
         Box(
             modifier = Modifier
-                .size(18.dp)
+                .padding(top = 1.dp)
+                .size(20.dp)
                 .clip(CircleShape)
                 .background(CyanMuted),
             contentAlignment = Alignment.Center,
         ) {
+            @Suppress("DEPRECATION")
             Text(
                 text = step,
                 color = CyanAccent,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
+                style = TextStyle(
+                    fontSize = 11.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
             )
         }
         Text(

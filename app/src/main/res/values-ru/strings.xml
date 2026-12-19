@@ -59,8 +59,8 @@
     <!-- Connection setup sheet -->
     <string name="setup_title">Системный курсор</string>
     <string name="setup_driver_title">Встроенный UHID-драйвер</string>
-    <string name="setup_driver_sub_bound">Виртуальная мышь ядра активна и привязана к внешнему экрану. Отладку по Wi-Fi можно выключить — курсор работает автономно до перезагрузки телефона.</string>
-    <string name="setup_driver_sub_ready">Драйвер запущен и ждёт подключения внешнего экрана (монитора, ТВ или AR-очков). Отладку по Wi-Fi можно выключить.</string>
+    <string name="setup_driver_sub_bound">Виртуальная мышь ядра активна и привязана к внешнему экрану. Отладку по Wi-Fi и сам Wi-Fi можно выключить — оставьте включённой «Отладку по USB», чтобы Android не останавливал драйвер офлайн до перезагрузки.</string>
+    <string name="setup_driver_sub_ready">Драйвер запущен и ждёт подключения внешнего экрана (монитора, ТВ или AR-очков). Оставьте включённой «Отладку по USB» — тогда «Отладку по Wi-Fi» и Wi-Fi можно безопасно выключить.</string>
     <string name="setup_driver_sub_idle">Настоящий системный курсор Android без ПК, рута и сторонних программ. Сопряжение делается один раз — после перезагрузки достаточно нажать «Запустить».</string>
     <string name="setup_badge_bound">Привязан</string>
     <string name="setup_badge_ready">Готов</string>
@@ -68,13 +68,14 @@
     <string name="setup_badge_stopped">Не запущен</string>
     <string name="setup_btn_rebind">Перепривязать</string>
     <string name="setup_btn_pair">Сопряжение</string>
+    <string name="setup_btn_repair">Повторное сопряжение (Wi-Fi)</string>
     <string name="setup_btn_start">Запустить</string>
     <string name="setup_btn_check">Проверить</string>
     <string name="setup_btn_disconnect">Отключиться от драйвера</string>
     <string name="setup_steps_header">Как подключить на любом Android 12+:</string>
-    <string name="setup_step_1">Подключитесь к любой Wi-Fi сети (требование Android для «Отладки по Wi-Fi») и нажмите «Сопряжение» — откроются настройки разработчика.</string>
-    <string name="setup_step_2">Включите «Отладка по Wi-Fi» → «Подключить устройство с помощью кода» и введите 6 цифр прямо в уведомлении DeskPad.</string>
-    <string name="setup_step_3">После запуска и «Отладку по Wi-Fi», и сам Wi-Fi можно сразу выключить — курсор работает локально до перезагрузки телефона. После перезагрузки включите отладку на 5 секунд и нажмите «Запустить».</string>
+    <string name="setup_step_1">Включите «Отладку по USB» и оставьте её включённой (в сеть она не выходит, но не даёт Android убивать драйвер офлайн). Подключитесь к любому Wi-Fi и нажмите «Сопряжение».</string>
+    <string name="setup_step_2">Включите «Отладку по Wi-Fi» → «Подключить устройство с помощью кода» и введите 6 цифр прямо в уведомлении DeskPad.</string>
+    <string name="setup_step_3">После запуска «Отладку по Wi-Fi» и сам Wi-Fi можно сразу выключить — курсор продолжит работать офлайн до перезагрузки (пока включена «Отладка по USB»). После перезагрузки включите «Отладку по Wi-Fi» на 5 секунд и нажмите «Запустить».</string>
     <string name="setup_no_dev_options">Нет пункта «Для разработчиков»? Нажмите здесь → О телефоне → 7 раз по «Номер сборки».</string>
     <string name="setup_manual_show">Ручной ввод / через ПК (ADB)</string>
     <string name="setup_manual_hide">Скрыть ручной ввод / ADB</string>
@@ -104,7 +105,7 @@
     <string name="notif_pairing_progress">Выполняется сопряжение (%1$s:%2$d)…</string>
     <string name="notif_launching_progress">Запускаю системный курсор (UHID-драйвер)…</string>
     <string name="notif_success_title">DeskPad готов</string>
-    <string name="notif_success_text">Системный курсор запущен! Отладку по Wi-Fi теперь можно выключить.</string>
+    <string name="notif_success_text">Системный курсор запущен! Отладку по Wi-Fi теперь можно выключить (оставьте включённой Отладку по USB).</string>
     <string name="notif_pair_failed_title">Ошибка сопряжения</string>
     <string name="notif_launch_failed_title">Не удалось запустить драйвер</string>
 

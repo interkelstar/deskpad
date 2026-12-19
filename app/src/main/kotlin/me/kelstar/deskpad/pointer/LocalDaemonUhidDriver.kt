@@ -5,6 +5,7 @@ import me.kelstar.deskpad.BuildConfig
 import me.kelstar.deskpad.R
 import me.kelstar.deskpad.uhid.SubpixelAccumulator
 import me.kelstar.deskpad.uhid.UhidProtocol
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -124,6 +125,42 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 Result.failure(e)
             }
         }
+    }
+
+    suspend fun verifyConnection(): Boolean {
+        if (!isActivelyConnected) return false
+        val deferred = CompletableDeferred<Boolean>()
+        txExecutor.execute {
+            val s = socket
+            val out = output
+            val inp = input
+            if (s == null || out == null || inp == null || s.isClosed) {
+                deferred.complete(false)
+                return@execute
+            }
+            try {
+                s.soTimeout = 1_500
+                out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_PING))
+                out.flush()
+                val ack = inp.read()
+                s.soTimeout = 0
+                if (ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL || ack == UhidProtocol.ACK_READY_UNBOUND) {
+                    updateReadyState(ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL)
+                    deferred.complete(true)
+                } else {
+                    disconnectQuietly()
+                    _boundToExternalDisplay.value = false
+                    _state.value = DriverState.Error(appContext.getString(R.string.err_daemon_not_running))
+                    deferred.complete(false)
+                }
+            } catch (_: Throwable) {
+                disconnectQuietly()
+                _boundToExternalDisplay.value = false
+                _state.value = DriverState.Error(appContext.getString(R.string.err_daemon_not_running))
+                deferred.complete(false)
+            }
+        }
+        return deferred.await()
     }
 
     fun rebindExternalDisplay() {

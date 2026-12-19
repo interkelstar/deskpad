@@ -296,8 +296,18 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     fun onAppResumed() {
         refreshSystemStatuses()
         val liveState = localDaemonDriver.state.value
-        if (liveState !is DriverState.Ready && liveState !is DriverState.Connecting) {
-            connectDaemon()
+        when (liveState) {
+            is DriverState.Ready -> {
+                // Verify the background UHID daemon is genuinely still alive (e.g. wasn't killed
+                // if the user disabled debugging in Settings while DeskPad was paused).
+                viewModelScope.launch {
+                    if (!localDaemonDriver.verifyConnection()) {
+                        connectDaemon()
+                    }
+                }
+            }
+            is DriverState.Connecting -> Unit
+            else -> connectDaemon()
         }
         syncAirMouseSensorState()
     }
