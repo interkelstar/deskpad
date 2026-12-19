@@ -143,6 +143,7 @@
     <string name="err_pair_rejected">Pairing failed. Double-check the 6-digit code.</string>
     <string name="err_pair_exception">Pairing error: %1$s</string>
     <string name="err_adb_connect_failed">Could not connect to Wireless Debugging. Turn it on in Developer Options (Wi-Fi required) and pair once if needed.</string>
+    <string name="err_adb_auth_revoked">Wireless Debugging pairing was revoked or expired. Tap Re-pair to pair once again.</string>
     <string name="err_daemon_port_timeout">Launch command sent, but the driver did not open its port. Try tapping Start again.</string>
     <string name="err_daemon_launch_exception">Driver launch error: %1$s</string>
     <string name="err_usb_open_failed">Could not open USB interface</string>

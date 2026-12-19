@@ -65,6 +65,8 @@ class GlassesImuController(context: Context) {
     private var currentMatch: GlassesModelMatch? = null
 
     private val running = AtomicBoolean(false)
+    @Volatile
+    private var activeReaderDeviceId: Int = -1
     private var readerThread: Thread? = null
     private var receiverRegistered = false
     private var permissionRequestedForDeviceId: Int = -1
@@ -221,8 +223,12 @@ class GlassesImuController(context: Context) {
     }
 
     private fun startReader(device: UsbDevice, match: GlassesModelMatch) {
-        if (running.get()) return
+        if (running.get() && activeReaderDeviceId == device.deviceId) return
+        if (running.get()) {
+            stopReader()
+        }
         val manager = usbManager ?: return
+        activeReaderDeviceId = device.deviceId
         running.set(true)
         _state.value = GlassesImuState.Active(match.displayName)
 
@@ -238,6 +244,7 @@ class GlassesImuController(context: Context) {
 
     private fun stopReader() {
         running.set(false)
+        activeReaderDeviceId = -1
         readerThread?.let { t ->
             t.interrupt()
             runCatching { t.join(350L) }

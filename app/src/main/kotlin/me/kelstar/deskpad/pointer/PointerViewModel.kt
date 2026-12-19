@@ -190,10 +190,13 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             WirelessPairingCoordinator.state.collect { pairingState ->
+                val pairedOnDisk = runCatching {
+                    DeskPadAdbManager.getInstance(getApplication()).hasPairedOnce
+                }.getOrDefault(false)
                 _uiState.update {
                     it.copy(
                         wirelessPairingState = pairingState,
-                        hasPairedOnce = it.hasPairedOnce || pairingState is WirelessPairingState.Success,
+                        hasPairedOnce = pairedOnDisk || pairingState is WirelessPairingState.Success,
                     )
                 }
             }
@@ -212,7 +215,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         val usbDebugging = DeskPadAdbManager.isUsbDebuggingEnabled(app)
         _uiState.update {
             it.copy(
-                hasPairedOnce = pairedOnce || it.hasPairedOnce,
+                hasPairedOnce = pairedOnce,
                 isUsbDebuggingEnabled = usbDebugging,
                 conflictingAccessibilityServices = conflicts,
             )
@@ -227,6 +230,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
             if (result.isSuccess) {
                 localDaemonDriver.setSystemPointerScale(_uiState.value.settings.cursorScale)
                 localDaemonDriver.setAutoLaunchOnExternalDisplay(_uiState.value.settings.autoLaunchOnConnect)
+                WirelessPairingCoordinator.clearStatus(getApplication())
             }
         }
     }
@@ -247,7 +251,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
             if (localResult.isSuccess) {
                 localDaemonDriver.setSystemPointerScale(_uiState.value.settings.cursorScale)
                 localDaemonDriver.setAutoLaunchOnExternalDisplay(_uiState.value.settings.autoLaunchOnConnect)
-                WirelessPairingCoordinator.clearStatus()
+                WirelessPairingCoordinator.clearStatus(getApplication())
                 return@launch
             }
             // 2. Otherwise try Wireless Debugging immediately; if it's currently OFF, listen for

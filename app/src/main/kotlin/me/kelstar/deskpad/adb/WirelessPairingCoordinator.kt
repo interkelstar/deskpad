@@ -88,6 +88,7 @@ object WirelessPairingCoordinator {
         }
         nsdManager = nsd
 
+        val resolving = AtomicBoolean(false)
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {
                 Log.i(TAG, "mDNS discovery started for $regType")
@@ -95,13 +96,16 @@ object WirelessPairingCoordinator {
 
             override fun onServiceFound(service: NsdServiceInfo) {
                 Log.i(TAG, "Found pairing service: ${service.serviceName}")
+                if (!resolving.compareAndSet(false, true)) return
                 @Suppress("DEPRECATION")
                 nsd.resolveService(service, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        resolving.set(false)
                         Log.w(TAG, "Resolve failed ($errorCode) for ${serviceInfo.serviceName}")
                     }
 
                     override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                        resolving.set(false)
                         @Suppress("DEPRECATION")
                         val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
                         val port = serviceInfo.port
@@ -133,17 +137,26 @@ object WirelessPairingCoordinator {
         }
     }
 
-    fun clearStatus() {
+    fun clearStatus(context: Context? = null) {
         stopDiscovery()
+        if (context != null) {
+            cancelOngoingNotification(context.applicationContext)
+        }
         if (_state.value is WirelessPairingState.Error ||
-            _state.value is WirelessPairingState.WaitingForWirelessDebugging
+            _state.value is WirelessPairingState.WaitingForWirelessDebugging ||
+            _state.value is WirelessPairingState.SearchingPairingService
         ) {
             _state.value = WirelessPairingState.Idle
         }
     }
 
-    fun clearError() {
-        clearStatus()
+    fun clearError(context: Context? = null) {
+        clearStatus(context)
+    }
+
+    private fun cancelOngoingNotification(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { nm.cancel(NOTIFICATION_ID) }
     }
 
     fun stopDiscovery() {
@@ -241,6 +254,7 @@ object WirelessPairingCoordinator {
         nsdManager = nsd
 
         val triggered = AtomicBoolean(false)
+        val resolving = AtomicBoolean(false)
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {
                 Log.i(TAG, "Auto-start mDNS discovery started for $regType")
@@ -248,14 +262,17 @@ object WirelessPairingCoordinator {
 
             override fun onServiceFound(service: NsdServiceInfo) {
                 if (triggered.get()) return
+                if (!resolving.compareAndSet(false, true)) return
                 Log.i(TAG, "Auto-start found connect service: ${service.serviceName}")
                 @Suppress("DEPRECATION")
                 nsd.resolveService(service, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        resolving.set(false)
                         Log.w(TAG, "Auto-start resolve failed ($errorCode) for ${serviceInfo.serviceName}")
                     }
 
                     override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                        resolving.set(false)
                         @Suppress("DEPRECATION")
                         val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
                         val port = serviceInfo.port
@@ -277,6 +294,7 @@ object WirelessPairingCoordinator {
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Log.e(TAG, "Auto-start discovery failed: $errorCode")
+                cancelOngoingNotification(appCtx)
                 _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
             }
 
@@ -290,10 +308,12 @@ object WirelessPairingCoordinator {
                 delay(180_000L)
                 if (_state.value is WirelessPairingState.WaitingForWirelessDebugging) {
                     stopDiscovery()
+                    cancelOngoingNotification(appCtx)
                     _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
                 }
             }
         } catch (e: Throwable) {
+            cancelOngoingNotification(appCtx)
             _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
         }
     }

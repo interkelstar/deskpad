@@ -167,6 +167,7 @@ fun DeskPadScreen(
     onDisconnectDaemon: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
+    onOpenUsbDebuggingSettings: () -> Unit,
     onOpenAboutPhoneSettings: () -> Unit,
     onRequestGlassesImuPermission: () -> Unit,
     onCopyAdbCommand: (String) -> Unit,
@@ -323,6 +324,7 @@ fun DeskPadScreen(
                 onDisconnect = onDisconnectDaemon,
                 onOpenAccessibility = onOpenAccessibilitySettings,
                 onOpenDeveloperSettings = onOpenDeveloperSettings,
+                onOpenUsbDebuggingSettings = onOpenUsbDebuggingSettings,
                 onOpenAboutPhoneSettings = onOpenAboutPhoneSettings,
                 onCopyCommand = onCopyAdbCommand,
             )
@@ -1455,6 +1457,7 @@ private fun ConnectionSetupSheet(
     onDisconnect: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
+    onOpenUsbDebuggingSettings: () -> Unit,
     onOpenAboutPhoneSettings: () -> Unit,
     onCopyCommand: (String) -> Unit,
 ) {
@@ -1535,7 +1538,7 @@ private fun ConnectionSetupSheet(
                         else -> ChecklistStatus.PENDING
                     },
                     stepNumber = "1",
-                    onClick = if (!usbOn) onOpenDeveloperSettings else null,
+                    onClick = if (!usbOn) onOpenUsbDebuggingSettings else null,
                 )
 
                 val paired = state.hasPairedOnce || isDaemonReady
@@ -2251,6 +2254,7 @@ fun TouchpadModePreview() {
             onDisconnectDaemon = {},
             onOpenAccessibilitySettings = {},
             onOpenDeveloperSettings = {},
+            onOpenUsbDebuggingSettings = {},
             onOpenAboutPhoneSettings = {},
             onRequestGlassesImuPermission = {},
             onCopyAdbCommand = {},
@@ -2293,6 +2297,7 @@ fun AirMouseModePreview() {
             onDisconnectDaemon = {},
             onOpenAccessibilitySettings = {},
             onOpenDeveloperSettings = {},
+            onOpenUsbDebuggingSettings = {},
             onOpenAboutPhoneSettings = {},
             onRequestGlassesImuPermission = {},
             onCopyAdbCommand = {},

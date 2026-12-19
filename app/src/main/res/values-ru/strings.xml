@@ -143,6 +143,7 @@
     <string name="err_pair_rejected">Не удалось спариться. Проверьте 6-значный код.</string>
     <string name="err_pair_exception">Ошибка сопряжения: %1$s</string>
     <string name="err_adb_connect_failed">Не удалось подключиться к Отладке по Wi-Fi. Включите её в Настройках разработчика (нужен Wi-Fi) и выполните сопряжение, если ещё не делали.</string>
+    <string name="err_adb_auth_revoked">Авторизация Отладки по Wi-Fi была отозвана или устарела. Нажмите «Заново», чтобы повторить сопряжение.</string>
     <string name="err_daemon_port_timeout">Команда запуска отправлена, но драйвер не открыл порт. Попробуйте нажать «Запустить» ещё раз.</string>
     <string name="err_daemon_launch_exception">Ошибка запуска драйвера: %1$s</string>
     <string name="err_usb_open_failed">Не удалось открыть USB-интерфейс</string>

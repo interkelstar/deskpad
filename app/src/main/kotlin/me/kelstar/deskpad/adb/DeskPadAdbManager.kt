@@ -29,6 +29,7 @@ import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
+import javax.net.ssl.SSLException
 
 /**
  * Self-contained Android 11+ Wireless Debugging ADB manager embedded in DeskPad.
@@ -95,6 +96,7 @@ class DeskPadAdbManager private constructor(
         }
 
     class AdbNotReachableException(message: String) : IllegalStateException(message)
+    class AdbAuthRevokedException(message: String) : IllegalStateException(message)
 
     override suspend fun startDaemon(): Result<Unit> = startDaemon(
         directHost = null,
@@ -108,6 +110,7 @@ class DeskPadAdbManager private constructor(
         connectTimeoutMs: Long = 6_000L,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
+            var sslRejected = false
             val connected = try {
                 if (!directHost.isNullOrBlank() && directPort != null && directPort in 1..65535) {
                     Log.i(TAG, "Connecting directly to Wireless Debugging at $directHost:$directPort...")
@@ -115,9 +118,24 @@ class DeskPadAdbManager private constructor(
                 } else {
                     connection.autoConnect(appContext, connectTimeoutMs)
                 }
-            } catch (e: Throwable) {
-                Log.w(TAG, "ADB connect failed: ${e.message}", e)
+            } catch (e: SSLException) {
+                Log.w(TAG, "Wireless ADB TLS rejected (unpaired or revoked): ${e.message}", e)
+                sslRejected = true
                 false
+            } catch (e: Throwable) {
+                if (e.cause is SSLException) {
+                    Log.w(TAG, "Wireless ADB TLS rejected (cause): ${e.message}", e)
+                    sslRejected = true
+                } else {
+                    Log.w(TAG, "ADB connect failed: ${e.message}", e)
+                }
+                false
+            }
+            if (sslRejected) {
+                runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).delete() }
+                return@withContext Result.failure(
+                    AdbAuthRevokedException(appContext.getString(R.string.err_adb_auth_revoked))
+                )
             }
             if (!connected) {
                 return@withContext Result.failure(

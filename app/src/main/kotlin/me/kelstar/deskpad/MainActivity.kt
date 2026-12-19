@@ -33,17 +33,34 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PointerViewModel by viewModels()
 
+    private enum class PendingNotificationAction { NONE, PAIR, AUTO_START }
+
+    private var pendingNotificationAction = PendingNotificationAction.NONE
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            beginNotificationPairingAndOpenDevSettings()
-        } else {
-            Toast.makeText(
-                this,
-                getString(R.string.toast_allow_notifications),
-                Toast.LENGTH_LONG,
-            ).show()
+        val action = pendingNotificationAction
+        pendingNotificationAction = PendingNotificationAction.NONE
+        when (action) {
+            PendingNotificationAction.PAIR -> {
+                if (granted) {
+                    beginNotificationPairingAndOpenDevSettings()
+                } else {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.toast_allow_notifications),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            PendingNotificationAction.AUTO_START -> {
+                // Start still works even if user declined notifications
+                viewModel.startLocalDaemonViaWirelessAdb {
+                    openDeveloperSettings("toggle_adb_wireless")
+                }
+            }
+            PendingNotificationAction.NONE -> Unit
         }
     }
 
@@ -136,16 +153,13 @@ class MainActivity : ComponentActivity() {
                     onRebindExternalDisplay = viewModel::rebindExternalDisplay,
                     onStartNotificationPairing = ::requestNotificationPairing,
                     onPairManuallyAndStart = viewModel::pairManuallyAndStart,
-                    onStartLocalDaemonViaWirelessAdb = {
-                        viewModel.startLocalDaemonViaWirelessAdb {
-                            openDeveloperSettings()
-                        }
-                    },
+                    onStartLocalDaemonViaWirelessAdb = ::requestAutoStartOrLaunch,
                     onDisconnectDaemon = viewModel::disconnectDaemon,
                     onOpenAccessibilitySettings = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
-                    onOpenDeveloperSettings = ::openDeveloperSettings,
+                    onOpenDeveloperSettings = { openDeveloperSettings("toggle_adb_wireless") },
+                    onOpenUsbDebuggingSettings = { openDeveloperSettings("enable_adb") },
                     onOpenAboutPhoneSettings = ::openAboutPhoneSettings,
                     onRequestGlassesImuPermission = viewModel::requestGlassesImuPermission,
                     onCopyAdbCommand = { cmd ->
@@ -166,11 +180,29 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                pendingNotificationAction = PendingNotificationAction.PAIR
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
         }
         beginNotificationPairingAndOpenDevSettings()
+    }
+
+    private fun requestAutoStartOrLaunch() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingNotificationAction = PendingNotificationAction.AUTO_START
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        viewModel.startLocalDaemonViaWirelessAdb {
+            openDeveloperSettings("toggle_adb_wireless")
+        }
     }
 
     private fun beginNotificationPairingAndOpenDevSettings() {
@@ -186,12 +218,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openDeveloperSettings() {
+    private fun openDeveloperSettings(highlightKey: String = "toggle_adb_wireless") {
         val highlightArgs = Bundle().apply {
-            putString(":settings:fragment_args_key", "toggle_adb_wireless")
+            putString(":settings:fragment_args_key", highlightKey)
         }
         val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
-            putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+            putExtra(":settings:fragment_args_key", highlightKey)
             putExtra(":settings:show_fragment_args", highlightArgs)
         }
         try {
