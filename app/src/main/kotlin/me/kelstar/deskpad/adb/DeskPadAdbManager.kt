@@ -2,6 +2,7 @@ package me.kelstar.deskpad.adb
 
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import me.kelstar.deskpad.BuildConfig
 import me.kelstar.deskpad.R
@@ -93,17 +94,34 @@ class DeskPadAdbManager private constructor(
             }
         }
 
-    override suspend fun startDaemon(): Result<Unit> = withContext(Dispatchers.IO) {
+    class AdbNotReachableException(message: String) : IllegalStateException(message)
+
+    override suspend fun startDaemon(): Result<Unit> = startDaemon(
+        directHost = null,
+        directPort = null,
+        connectTimeoutMs = 6_000L,
+    )
+
+    suspend fun startDaemon(
+        directHost: String?,
+        directPort: Int?,
+        connectTimeoutMs: Long = 6_000L,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val connected = try {
-                connection.autoConnect(appContext, 6_000L)
+                if (!directHost.isNullOrBlank() && directPort != null && directPort in 1..65535) {
+                    Log.i(TAG, "Connecting directly to Wireless Debugging at $directHost:$directPort...")
+                    connection.connect(directHost, directPort)
+                } else {
+                    connection.autoConnect(appContext, connectTimeoutMs)
+                }
             } catch (e: Throwable) {
-                Log.w(TAG, "autoConnect failed: ${e.message}", e)
+                Log.w(TAG, "ADB connect failed: ${e.message}", e)
                 false
             }
             if (!connected) {
                 return@withContext Result.failure(
-                    IllegalStateException(appContext.getString(R.string.err_adb_connect_failed))
+                    AdbNotReachableException(appContext.getString(R.string.err_adb_connect_failed))
                 )
             }
             runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).writeText("1") }
@@ -232,6 +250,12 @@ class DeskPadAdbManager private constructor(
             return instance ?: synchronized(this) {
                 instance ?: DeskPadAdbManager(context.applicationContext).also { instance = it }
             }
+        }
+
+        fun isUsbDebuggingEnabled(context: Context): Boolean? {
+            return runCatching {
+                Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+            }.getOrNull()
         }
     }
 }

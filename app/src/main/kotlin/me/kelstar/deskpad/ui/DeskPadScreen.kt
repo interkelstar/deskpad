@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.Brightness2
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
@@ -1505,6 +1507,7 @@ private fun ConnectionSetupSheet(
                 WirelessPairingState.SearchingPairingService -> stringResource(R.string.pairing_searching)
                 is WirelessPairingState.PairingServiceFound -> stringResource(R.string.pairing_found, ps.port)
                 WirelessPairingState.PairingInProgress -> stringResource(R.string.pairing_in_progress)
+                WirelessPairingState.WaitingForWirelessDebugging -> stringResource(R.string.pairing_waiting_wireless)
                 WirelessPairingState.LaunchingDaemon -> stringResource(R.string.pairing_launching)
                 is WirelessPairingState.Success -> ps.message
                 is WirelessPairingState.Error -> ps.message
@@ -1515,19 +1518,106 @@ private fun ConnectionSetupSheet(
                 else -> CyanAccent
             }
 
+            // Live 3-step checklist so users always see exact state (USB Debugging, Pairing, Driver)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val usbOn = state.isUsbDebuggingEnabled == true
+                val usbOff = state.isUsbDebuggingEnabled == false
+                SetupChecklistRow(
+                    title = stringResource(R.string.checklist_usb_title),
+                    subtitle = when (state.isUsbDebuggingEnabled) {
+                        true -> stringResource(R.string.checklist_usb_on)
+                        false -> stringResource(R.string.checklist_usb_off)
+                        null -> stringResource(R.string.checklist_usb_unknown)
+                    },
+                    status = when {
+                        usbOn -> ChecklistStatus.DONE
+                        usbOff -> ChecklistStatus.WARN
+                        else -> ChecklistStatus.PENDING
+                    },
+                    stepNumber = "1",
+                    onClick = if (!usbOn) onOpenDeveloperSettings else null,
+                )
+
+                val paired = state.hasPairedOnce || isDaemonReady
+                SetupChecklistRow(
+                    title = stringResource(R.string.checklist_pair_title),
+                    subtitle = if (paired) {
+                        stringResource(R.string.checklist_pair_done)
+                    } else {
+                        stringResource(R.string.checklist_pair_needed)
+                    },
+                    status = if (paired) ChecklistStatus.DONE else ChecklistStatus.PENDING,
+                    stepNumber = "2",
+                    onClick = if (!paired) onStartNotificationPairing else null,
+                    trailingActionLabel = if (paired) stringResource(R.string.checklist_pair_redo) else null,
+                    onTrailingAction = if (paired) onStartNotificationPairing else null,
+                )
+
+                val waitingWireless = state.wirelessPairingState is WirelessPairingState.WaitingForWirelessDebugging
+                SetupChecklistRow(
+                    title = stringResource(R.string.checklist_driver_title),
+                    subtitle = when {
+                        isDaemonReady -> stringResource(R.string.checklist_driver_active)
+                        waitingWireless -> stringResource(R.string.checklist_driver_waiting)
+                        else -> stringResource(R.string.checklist_driver_stopped)
+                    },
+                    status = when {
+                        isDaemonReady -> ChecklistStatus.DONE
+                        waitingWireless -> ChecklistStatus.ACTIVE
+                        else -> ChecklistStatus.PENDING
+                    },
+                    stepNumber = "3",
+                    onClick = when {
+                        waitingWireless -> onOpenDeveloperSettings
+                        !isDaemonReady && paired -> onStartLocalDaemonViaWirelessAdb
+                        else -> null
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             if (pairingStatusText != null) {
                 Surface(
                     color = VoidBlack,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, pairingStatusColor.copy(alpha = 0.5f)),
                 ) {
-                    Text(
-                        text = pairingStatusText,
-                        color = pairingStatusColor,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
+                    Column(
                         modifier = Modifier.padding(10.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = pairingStatusText,
+                            color = pairingStatusColor,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                        if (state.wirelessPairingState is WirelessPairingState.WaitingForWirelessDebugging ||
+                            state.wirelessPairingState is WirelessPairingState.Error
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onOpenDeveloperSettings,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(stringResource(R.string.setup_btn_dev_options), fontSize = 11.sp)
+                                }
+                                if (state.wirelessPairingState is WirelessPairingState.Error) {
+                                    TextButton(
+                                        onClick = onStartNotificationPairing,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.checklist_pair_redo),
+                                            fontSize = 11.sp,
+                                            color = CyanAccent,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -1557,61 +1647,44 @@ private fun ConnectionSetupSheet(
                     Text(
                         text = when {
                             isDaemonReady -> stringResource(R.string.setup_btn_rebind)
-                            primaryIsPair -> stringResource(R.string.setup_btn_pair)
+                            primaryIsPair -> stringResource(R.string.setup_btn_pair_start)
                             else -> stringResource(R.string.setup_btn_start)
                         },
                         fontSize = 12.sp,
                     )
                 }
 
-                // Only show a secondary Start button alongside Pair for first-time users
-                // (e.g. if they started via PC ADB). Once paired or running, hide Pair from
-                // the primary row so users aren't misled into re-pairing every time.
-                if (primaryIsPair) {
+                if (!isDaemonReady) {
                     OutlinedButton(
-                        onClick = onStartLocalDaemonViaWirelessAdb,
+                        onClick = if (primaryIsPair) onStartLocalDaemonViaWirelessAdb else onOpenDeveloperSettings,
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = if (primaryIsPair) Icons.Rounded.PlayArrow else Icons.Rounded.Settings,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            stringResource(R.string.setup_btn_start),
+                            if (primaryIsPair) stringResource(R.string.setup_btn_start)
+                            else stringResource(R.string.setup_btn_dev_options),
                             fontSize = 12.sp,
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = SurfaceOutline)
-            Spacer(Modifier.height(10.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.setup_steps_header),
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                SetupStepRow("1", stringResource(R.string.setup_step_1))
-                SetupStepRow("2", stringResource(R.string.setup_step_2))
-                SetupStepRow("3", stringResource(R.string.setup_step_3))
-                Text(
-                    text = stringResource(R.string.setup_no_dev_options),
-                    color = CyanAccent,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenAboutPhoneSettings)
-                        .padding(vertical = 2.dp),
-                )
-            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.setup_no_dev_options),
+                color = CyanAccent,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenAboutPhoneSettings)
+                    .padding(vertical = 2.dp),
+            )
 
             Spacer(Modifier.height(4.dp))
             Row(
@@ -1749,40 +1822,101 @@ private fun ConnectionSetupSheet(
     }
 }
 
+private enum class ChecklistStatus { DONE, WARN, ACTIVE, PENDING }
+
 @Composable
-private fun SetupStepRow(step: String, text: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
+private fun SetupChecklistRow(
+    title: String,
+    subtitle: String,
+    status: ChecklistStatus,
+    stepNumber: String,
+    onClick: (() -> Unit)? = null,
+    trailingActionLabel: String? = null,
+    onTrailingAction: (() -> Unit)? = null,
+) {
+    val borderColor = when (status) {
+        ChecklistStatus.DONE -> EmeraldOk.copy(alpha = 0.25f)
+        ChecklistStatus.WARN -> AmberWarn.copy(alpha = 0.55f)
+        ChecklistStatus.ACTIVE -> CyanAccent.copy(alpha = 0.5f)
+        ChecklistStatus.PENDING -> SurfaceOutline
+    }
+    val bgColor = when (status) {
+        ChecklistStatus.WARN -> AmberWarn.copy(alpha = 0.08f)
+        ChecklistStatus.ACTIVE -> CyanAccent.copy(alpha = 0.08f)
+        else -> VoidBlack.copy(alpha = 0.55f)
+    }
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 1.dp)
-                .size(20.dp)
-                .clip(CircleShape)
-                .background(CyanMuted),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            @Suppress("DEPRECATION")
-            Text(
-                text = step,
-                color = CyanAccent,
-                style = TextStyle(
+            when (status) {
+                ChecklistStatus.DONE -> Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = EmeraldOk,
+                    modifier = Modifier.size(20.dp),
+                )
+                ChecklistStatus.WARN -> Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = AmberWarn,
+                    modifier = Modifier.size(20.dp),
+                )
+                ChecklistStatus.ACTIVE, ChecklistStatus.PENDING -> Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(if (status == ChecklistStatus.ACTIVE) CyanAccent.copy(alpha = 0.25f) else CyanMuted),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    @Suppress("DEPRECATION")
+                    Text(
+                        text = stepNumber,
+                        color = CyanAccent,
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = subtitle,
+                    color = if (status == ChecklistStatus.WARN) AmberWarn else TextSecondary,
                     fontSize = 11.sp,
-                    lineHeight = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
+                    lineHeight = 14.sp,
+                )
+            }
+            if (trailingActionLabel != null && onTrailingAction != null) {
+                TextButton(
+                    onClick = onTrailingAction,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(trailingActionLabel, fontSize = 11.sp, color = CyanAccent)
+                }
+            }
         }
-        Text(
-            text = text,
-            color = TextSecondary,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 

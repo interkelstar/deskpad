@@ -15,18 +15,22 @@ import androidx.core.app.RemoteInput
 import me.kelstar.deskpad.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface WirelessPairingState {
     data object Idle : WirelessPairingState
     data object SearchingPairingService : WirelessPairingState
     data class PairingServiceFound(val host: String, val port: Int) : WirelessPairingState
     data object PairingInProgress : WirelessPairingState
+    data object WaitingForWirelessDebugging : WirelessPairingState
     data object LaunchingDaemon : WirelessPairingState
     data class Success(val message: String) : WirelessPairingState
     data class Error(val message: String) : WirelessPairingState
@@ -47,6 +51,7 @@ object WirelessPairingCoordinator {
 
     private const val TAG = "WirelessPairing"
     private const val SERVICE_TYPE_PAIRING = "_adb-tls-pairing._tcp."
+    private const val SERVICE_TYPE_CONNECT = "_adb-tls-connect._tcp."
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -58,6 +63,9 @@ object WirelessPairingCoordinator {
 
     @Volatile
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+
+    @Volatile
+    private var autoStartTimeoutJob: Job? = null
 
     @Volatile
     private var onDaemonStartedCallback: (() -> Unit)? = null
@@ -125,13 +133,22 @@ object WirelessPairingCoordinator {
         }
     }
 
-    fun clearError() {
-        if (_state.value is WirelessPairingState.Error) {
+    fun clearStatus() {
+        stopDiscovery()
+        if (_state.value is WirelessPairingState.Error ||
+            _state.value is WirelessPairingState.WaitingForWirelessDebugging
+        ) {
             _state.value = WirelessPairingState.Idle
         }
     }
 
+    fun clearError() {
+        clearStatus()
+    }
+
     fun stopDiscovery() {
+        autoStartTimeoutJob?.cancel()
+        autoStartTimeoutJob = null
         val nsd = nsdManager
         val listener = discoveryListener
         discoveryListener = null
@@ -165,29 +182,156 @@ object WirelessPairingCoordinator {
     }
 
     fun startDaemonOnly(context: Context) {
+        startDaemonOrWaitForWirelessDebugging(context, onNeedDeveloperSettings = null)
+    }
+
+    /**
+     * Tries a quick connect to Wireless Debugging first (in case it is already ON).
+     * If Wireless Debugging is currently OFF, starts an mDNS listener for `_adb-tls-connect._tcp.`
+     * and opens Developer Options so the instant the user flips Wireless Debugging ON, DeskPad
+     * automatically starts the UHID driver and notifies them they can turn Wireless Debugging right back OFF!
+     */
+    fun startDaemonOrWaitForWirelessDebugging(
+        context: Context,
+        onNeedDeveloperSettings: (() -> Unit)?,
+    ) {
         val appCtx = context.applicationContext
         ensureNotificationChannel(appCtx)
+        stopDiscovery()
         scope.launch {
+            _state.value = WirelessPairingState.LaunchingDaemon
+            showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
+
             val manager = DeskPadAdbManager.getInstance(appCtx)
-            launchDaemonInternal(appCtx, manager)
+            val quickResult = manager.startDaemon(
+                directHost = null,
+                directPort = null,
+                connectTimeoutMs = 2_000L,
+            )
+            if (quickResult.isSuccess) {
+                handleDaemonStarted(appCtx)
+                return@launch
+            }
+
+            val err = quickResult.exceptionOrNull()
+            if (err is DeskPadAdbManager.AdbNotReachableException) {
+                beginAutoStartDiscovery(appCtx)
+                if (onNeedDeveloperSettings != null) {
+                    withContext(Dispatchers.Main) {
+                        onNeedDeveloperSettings()
+                    }
+                }
+            } else {
+                val msg = err?.message ?: appCtx.getString(R.string.notif_launch_failed_title)
+                _state.value = WirelessPairingState.Error(msg)
+                showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), msg)
+            }
         }
     }
 
-    private suspend fun launchDaemonInternal(appCtx: Context, manager: DeskPadAdbManager) {
+    private fun beginAutoStartDiscovery(appCtx: Context) {
+        stopDiscovery()
+        _state.value = WirelessPairingState.WaitingForWirelessDebugging
+        showAutoStartWaitingNotification(appCtx)
+
+        val nsd = appCtx.getSystemService(NsdManager::class.java) ?: run {
+            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+            return
+        }
+        nsdManager = nsd
+
+        val triggered = AtomicBoolean(false)
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {
+                Log.i(TAG, "Auto-start mDNS discovery started for $regType")
+            }
+
+            override fun onServiceFound(service: NsdServiceInfo) {
+                if (triggered.get()) return
+                Log.i(TAG, "Auto-start found connect service: ${service.serviceName}")
+                @Suppress("DEPRECATION")
+                nsd.resolveService(service, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        Log.w(TAG, "Auto-start resolve failed ($errorCode) for ${serviceInfo.serviceName}")
+                    }
+
+                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                        @Suppress("DEPRECATION")
+                        val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
+                        val port = serviceInfo.port
+                        if (port > 0 && triggered.compareAndSet(false, true)) {
+                            Log.i(TAG, "Auto-start resolved Wireless Debugging at $host:$port")
+                            stopDiscovery()
+                            scope.launch {
+                                delay(250L)
+                                val manager = DeskPadAdbManager.getInstance(appCtx)
+                                launchDaemonInternal(appCtx, manager, directHost = host, directPort = port)
+                            }
+                        }
+                    }
+                })
+            }
+
+            override fun onServiceLost(service: NsdServiceInfo) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.e(TAG, "Auto-start discovery failed: $errorCode")
+                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+        }
+
+        discoveryListener = listener
+        try {
+            nsd.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, listener)
+            autoStartTimeoutJob = scope.launch {
+                delay(180_000L)
+                if (_state.value is WirelessPairingState.WaitingForWirelessDebugging) {
+                    stopDiscovery()
+                    _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+                }
+            }
+        } catch (e: Throwable) {
+            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
+        }
+    }
+
+    private suspend fun launchDaemonInternal(
+        appCtx: Context,
+        manager: DeskPadAdbManager,
+        directHost: String? = null,
+        directPort: Int? = null,
+    ) {
         _state.value = WirelessPairingState.LaunchingDaemon
         showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
-        val startResult = manager.startDaemon()
+        val startResult = manager.startDaemon(directHost = directHost, directPort = directPort)
         if (startResult.isSuccess) {
-            val msg = appCtx.getString(R.string.notif_success_text)
-            _state.value = WirelessPairingState.Success(msg)
-            showResultNotification(appCtx, appCtx.getString(R.string.notif_success_title), msg)
-            onDaemonStartedCallback?.invoke()
+            handleDaemonStarted(appCtx)
         } else {
             val err = startResult.exceptionOrNull()?.message ?: appCtx.getString(R.string.notif_launch_failed_title)
             _state.value = WirelessPairingState.Error(err)
             showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), err)
         }
+    }
+
+    private fun handleDaemonStarted(appCtx: Context) {
+        val usbEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(appCtx)
+        val msg = if (usbEnabled == false) {
+            appCtx.getString(R.string.notif_success_enable_usb_text)
+        } else {
+            appCtx.getString(R.string.notif_success_text)
+        }
+        val title = if (usbEnabled == false) {
+            appCtx.getString(R.string.notif_success_enable_usb_title)
+        } else {
+            appCtx.getString(R.string.notif_success_title)
+        }
+        _state.value = WirelessPairingState.Success(msg)
+        showResultNotification(appCtx, title, msg)
+        onDaemonStartedCallback?.invoke()
     }
 
     private fun ensureNotificationChannel(context: Context) {
@@ -204,12 +348,39 @@ object WirelessPairingCoordinator {
 
     private fun showSearchingNotification(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val usbEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(context)
+        val body = if (usbEnabled == false) {
+            context.getString(R.string.notif_searching_usb_and_wifi_text)
+        } else {
+            context.getString(R.string.notif_searching_text)
+        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentTitle(context.getString(R.string.notif_searching_title))
-            .setContentText(context.getString(R.string.notif_searching_text))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .build()
+        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+
+    private fun showAutoStartWaitingNotification(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val usbEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(context)
+        val body = if (usbEnabled == false) {
+            context.getString(R.string.notif_autostart_usb_and_wifi_text)
+        } else {
+            context.getString(R.string.notif_autostart_wifi_text)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle(context.getString(R.string.notif_autostart_title))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         runCatching { nm.notify(NOTIFICATION_ID, notification) }
     }

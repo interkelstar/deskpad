@@ -91,13 +91,32 @@
     <string name="pairing_searching">Searching for pairing service… Open Wireless Debugging → Pair device with pairing code.</string>
     <string name="pairing_found">Found port %1$d — enter the 6-digit code in the notification above!</string>
     <string name="pairing_in_progress">Pairing…</string>
+    <string name="pairing_waiting_wireless">Waiting for Wireless Debugging… Turn it ON in Developer Options — DeskPad will start automatically and notify you when you can turn it right back OFF.</string>
     <string name="pairing_launching">Starting system cursor…</string>
+
+    <!-- Live setup checklist -->
+    <string name="checklist_usb_title">USB Debugging</string>
+    <string name="checklist_usb_on">Enabled • keeps cursor alive offline (no network access)</string>
+    <string name="checklist_usb_off">Off — tap to enable so you can turn off Wireless Debugging</string>
+    <string name="checklist_usb_unknown">Keep enabled in Developer Options for offline use</string>
+    <string name="checklist_pair_title">One-time Wi-Fi pairing</string>
+    <string name="checklist_pair_done">Device paired</string>
+    <string name="checklist_pair_needed">Required once over any Wi-Fi network</string>
+    <string name="checklist_pair_redo">Re-pair</string>
+    <string name="checklist_driver_title">System cursor driver</string>
+    <string name="checklist_driver_active">Active and ready</string>
+    <string name="checklist_driver_waiting">Waiting for Wireless Debugging toggle…</string>
+    <string name="checklist_driver_stopped">Stopped — tap Start (auto-starts when Wireless Debugging turns ON)</string>
 
     <!-- Notifications & Toasts -->
     <string name="notif_channel_name">DeskPad Pairing</string>
     <string name="notif_channel_desc">Enter the 6-digit Wireless Debugging code to start the system cursor without a PC</string>
     <string name="notif_searching_title">DeskPad is looking for Wireless Debugging</string>
     <string name="notif_searching_text">Open Wireless Debugging → Pair device with pairing code</string>
+    <string name="notif_searching_usb_and_wifi_text">Enable USB Debugging (keep ON) + Wireless Debugging → Pair device with pairing code</string>
+    <string name="notif_autostart_title">DeskPad is ready to auto-start</string>
+    <string name="notif_autostart_wifi_text">Turn ON Wireless Debugging — DeskPad will start automatically in 1 second!</string>
+    <string name="notif_autostart_usb_and_wifi_text">Turn ON USB Debugging (keeps cursor alive offline) + Wireless Debugging — DeskPad will start automatically!</string>
     <string name="notif_ready_title">Ready to pair</string>
     <string name="notif_ready_text">Tap below and enter the 6-digit code shown on screen (port detected automatically)</string>
     <string name="notif_input_label">Enter 6-digit code</string>
@@ -106,6 +125,8 @@
     <string name="notif_launching_progress">Starting system cursor (UHID driver)…</string>
     <string name="notif_success_title">DeskPad is ready</string>
     <string name="notif_success_text">System cursor started! You can turn off Wireless Debugging now (keep USB Debugging ON).</string>
+    <string name="notif_success_enable_usb_title">DeskPad started — enable USB Debugging!</string>
+    <string name="notif_success_enable_usb_text">Cursor is running, but USB Debugging is OFF. Turn ON USB Debugging BEFORE turning off Wireless Debugging, or Android will stop the driver.</string>
     <string name="notif_pair_failed_title">Pairing failed</string>
     <string name="notif_launch_failed_title">Failed to start driver</string>
 

@@ -136,7 +136,11 @@ class MainActivity : ComponentActivity() {
                     onRebindExternalDisplay = viewModel::rebindExternalDisplay,
                     onStartNotificationPairing = ::requestNotificationPairing,
                     onPairManuallyAndStart = viewModel::pairManuallyAndStart,
-                    onStartLocalDaemonViaWirelessAdb = viewModel::startLocalDaemonViaWirelessAdb,
+                    onStartLocalDaemonViaWirelessAdb = {
+                        viewModel.startLocalDaemonViaWirelessAdb {
+                            openDeveloperSettings()
+                        }
+                    },
                     onDisconnectDaemon = viewModel::disconnectDaemon,
                     onOpenAccessibilitySettings = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

@@ -43,6 +43,7 @@ data class DeskPadUiState(
     val isLandscapeRequested: Boolean = false,
     val hasGyroscope: Boolean = true,
     val hasPairedOnce: Boolean = false,
+    val isUsbDebuggingEnabled: Boolean? = null,
     val glassesImuState: GlassesImuState = GlassesImuState.NotDetected,
     val conflictingAccessibilityServices: List<String> = emptyList(),
     val wirelessPairingState: WirelessPairingState = WirelessPairingState.Idle,
@@ -208,9 +209,11 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         glassesImuController.refreshDevices(autoRequestPermission = false)
         val conflicts = AccessibilityConflictChecker.findConflictingServices(app)
         val pairedOnce = runCatching { DeskPadAdbManager.getInstance(app).hasPairedOnce }.getOrDefault(false)
+        val usbDebugging = DeskPadAdbManager.isUsbDebuggingEnabled(app)
         _uiState.update {
             it.copy(
                 hasPairedOnce = pairedOnce || it.hasPairedOnce,
+                isUsbDebuggingEnabled = usbDebugging,
                 conflictingAccessibilityServices = conflicts,
             )
         }
@@ -236,19 +239,23 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         WirelessPairingCoordinator.pairAndStartDaemon(getApplication(), host, port, code)
     }
 
-    fun startLocalDaemonViaWirelessAdb() {
+    fun startLocalDaemonViaWirelessAdb(onNeedDeveloperSettings: (() -> Unit)? = null) {
         viewModelScope.launch {
-            // First try connecting directly to an already-running local UHID daemon (works 100% offline
-            // with zero Wi-Fi — e.g. in a car or airplane!). Only fall back to Wireless Debugging ADB
-            // when the daemon genuinely isn't running (such as after a phone reboot).
+            // 1. First try connecting directly to an already-running local UHID daemon (100% offline,
+            // zero Wi-Fi needed — e.g. in a car or airplane!).
             val localResult = localDaemonDriver.connect()
             if (localResult.isSuccess) {
                 localDaemonDriver.setSystemPointerScale(_uiState.value.settings.cursorScale)
                 localDaemonDriver.setAutoLaunchOnExternalDisplay(_uiState.value.settings.autoLaunchOnConnect)
-                WirelessPairingCoordinator.clearError()
+                WirelessPairingCoordinator.clearStatus()
                 return@launch
             }
-            WirelessPairingCoordinator.startDaemonOnly(getApplication())
+            // 2. Otherwise try Wireless Debugging immediately; if it's currently OFF, listen for
+            // _adb-tls-connect._tcp via mDNS and open Developer Options for 1-toggle auto-start!
+            WirelessPairingCoordinator.startDaemonOrWaitForWirelessDebugging(
+                getApplication(),
+                onNeedDeveloperSettings = onNeedDeveloperSettings,
+            )
         }
     }
 

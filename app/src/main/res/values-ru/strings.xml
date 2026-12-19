@@ -91,13 +91,32 @@
     <string name="pairing_searching">Ищу сервис сопряжения… Откройте «Отладка по Wi-Fi» → «Подключить устройство с помощью кода».</string>
     <string name="pairing_found">Порт %1$d найден — введите 6-значный код прямо в уведомлении сверху!</string>
     <string name="pairing_in_progress">Выполняю сопряжение…</string>
+    <string name="pairing_waiting_wireless">Жду «Отладку по Wi-Fi»… Включите её в Настройках разработчика — DeskPad запустится сам и пришлёт уведомление, когда можно сразу выключить её обратно.</string>
     <string name="pairing_launching">Запускаю системный курсор…</string>
+
+    <!-- Live setup checklist -->
+    <string name="checklist_usb_title">Отладка по USB</string>
+    <string name="checklist_usb_on">Включена • удерживает курсор офлайн (без выхода в сеть)</string>
+    <string name="checklist_usb_off">Выключена — нажмите, чтобы курсор не падал при выключении Wi-Fi</string>
+    <string name="checklist_usb_unknown">Оставьте включённой в Настройках разработчика</string>
+    <string name="checklist_pair_title">Разовое сопряжение</string>
+    <string name="checklist_pair_done">Устройство спарено</string>
+    <string name="checklist_pair_needed">Нужно один раз в любой Wi-Fi сети</string>
+    <string name="checklist_pair_redo">Заново</string>
+    <string name="checklist_driver_title">Драйвер курсора</string>
+    <string name="checklist_driver_active">Активен и готов к работе</string>
+    <string name="checklist_driver_waiting">Ждёт включения «Отладки по Wi-Fi»…</string>
+    <string name="checklist_driver_stopped">Остановлен — нажмите «Запустить» (автостарт при включении Wi-Fi-отладки)</string>
 
     <!-- Notifications & Toasts -->
     <string name="notif_channel_name">Сопряжение DeskPad</string>
     <string name="notif_channel_desc">Ввод 6-значного кода Отладки по Wi-Fi для запуска системного курсора без ПК</string>
     <string name="notif_searching_title">DeskPad ищет Отладку по Wi-Fi</string>
     <string name="notif_searching_text">Откройте «Отладка по Wi-Fi» → «Подключить устройство с помощью кода»</string>
+    <string name="notif_searching_usb_and_wifi_text">Включите «Отладку по USB» (оставьте вкл.) + «Отладку по Wi-Fi» → Подключить по коду</string>
+    <string name="notif_autostart_title">DeskPad ждёт включения Отладки по Wi-Fi</string>
+    <string name="notif_autostart_wifi_text">Включите «Отладку по Wi-Fi» — DeskPad запустится сам за 1 секунду!</string>
+    <string name="notif_autostart_usb_and_wifi_text">Включите «Отладку по USB» (удерживает курсор офлайн) + «Отладку по Wi-Fi» — DeskPad запустится сам!</string>
     <string name="notif_ready_title">Готово к сопряжению</string>
     <string name="notif_ready_text">Нажмите кнопку ниже и введите 6-значный код с экрана (порт найден автоматически)</string>
     <string name="notif_input_label">Введите 6-значный код</string>
@@ -106,6 +125,8 @@
     <string name="notif_launching_progress">Запускаю системный курсор (UHID-драйвер)…</string>
     <string name="notif_success_title">DeskPad готов</string>
     <string name="notif_success_text">Системный курсор запущен! Отладку по Wi-Fi теперь можно выключить (оставьте включённой Отладку по USB).</string>
+    <string name="notif_success_enable_usb_title">DeskPad запущен — включите Отладку по USB!</string>
+    <string name="notif_success_enable_usb_text">Курсор запущен, но «Отладка по USB» выключена. Включите «Отладку по USB» ПЕРЕД тем, как выключать «Отладку по Wi-Fi», иначе Android остановит драйвер.</string>
     <string name="notif_pair_failed_title">Ошибка сопряжения</string>
     <string name="notif_launch_failed_title">Не удалось запустить драйвер</string>
 
