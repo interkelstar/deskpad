@@ -93,6 +93,9 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var appUsbDebuggingEnabled: Boolean? = null
 
+    @Volatile
+    private var isAppResumed: Boolean = false
+
     val touchpadEngine = TouchpadGestureEngine(
         callbacks = object : TouchpadGestureEngine.Callbacks {
             override fun onMove(dx: Float, dy: Float) {
@@ -197,7 +200,8 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
                 if (display?.displayId != lastExternalDisplayId) {
                     lastExternalDisplayId = display?.displayId
                     glassesImuController.refreshDevices(
-                        autoRequestPermission = _uiState.value.controlMode == ControlMode.AIR_MOUSE &&
+                        autoRequestPermission = isAppResumed &&
+                            _uiState.value.controlMode == ControlMode.AIR_MOUSE &&
                             _uiState.value.settings.airMouseGlassesCompensation,
                     )
                     if (_uiState.value.driverState is DriverState.Ready) {
@@ -338,15 +342,19 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppResumed() {
+        isAppResumed = true
         refreshSystemStatuses()
         val liveState = localDaemonDriver.state.value
         when (liveState) {
             is DriverState.Ready -> {
                 // Verify the background UHID daemon is genuinely still alive (e.g. wasn't killed
-                // if the user disabled debugging in Settings while DeskPad was paused).
+                // if the user disabled debugging in Settings while DeskPad was paused), and rebind
+                // if the external display slept & woke while DeskPad was frozen in background.
                 viewModelScope.launch {
                     if (!localDaemonDriver.verifyConnection()) {
                         connectDaemon()
+                    } else if (_uiState.value.externalDisplay != null && !localDaemonDriver.boundToExternalDisplay.value) {
+                        localDaemonDriver.rebindExternalDisplay()
                     }
                 }
             }
@@ -362,6 +370,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppPaused() {
+        isAppResumed = false
         airMouseController.stop()
         glassesImuController.stopStreaming()
         clearHeldButtons()
@@ -369,6 +378,10 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
 
     fun onTouchpadFrame(pointers: List<TouchpadGestureEngine.TouchPoint>) {
         touchpadEngine.onTouchFrame(pointers, _uiState.value.settings)
+    }
+
+    fun onTouchpadCancel() {
+        touchpadEngine.reset()
     }
 
     fun onAirTriggerClick() {

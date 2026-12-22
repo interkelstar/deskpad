@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Display
 import me.kelstar.deskpad.R
+import me.kelstar.deskpad.uhid.DisplayBindingHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,9 +37,7 @@ class DisplayMonitor(context: Context) {
     }
 
     fun refresh() {
-        val external = displayManager.displays.firstOrNull {
-            it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF
-        }
+        val external = selectBestExternalDisplay(displayManager.displays)
         if (external == null) {
             _externalDisplay.value = null
             return
@@ -56,5 +55,36 @@ class DisplayMonitor(context: Context) {
             refreshRate = external.refreshRate,
             isExternal = true,
         )
+    }
+
+    private fun selectBestExternalDisplay(displays: Array<Display>): Display? {
+        var fallbackCandidate: Display? = null
+        for (display in displays) {
+            if (display.displayId == Display.DEFAULT_DISPLAY) continue
+            if (display.state == Display.STATE_OFF) continue
+            val type = runCatching {
+                display.javaClass.getMethod("getType").invoke(display) as? Int
+            }.getOrNull()
+            if (type != null) {
+                if (type == DisplayBindingHelper.DISPLAY_TYPE_VIRTUAL ||
+                    type == DisplayBindingHelper.DISPLAY_TYPE_OVERLAY ||
+                    type == DisplayBindingHelper.DISPLAY_TYPE_INTERNAL
+                ) {
+                    continue
+                }
+                if (type == DisplayBindingHelper.DISPLAY_TYPE_EXTERNAL) {
+                    return display
+                }
+            } else {
+                // Fallback on OEMs restricting Display.getType(): require presentation flag
+                if ((display.flags and Display.FLAG_PRESENTATION) == 0) {
+                    continue
+                }
+            }
+            if (fallbackCandidate == null) {
+                fallbackCandidate = display
+            }
+        }
+        return fallbackCandidate
     }
 }

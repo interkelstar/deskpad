@@ -123,7 +123,10 @@ class DeskPadAdbManager private constructor(
                         Result.failure(IllegalStateException(appContext.getString(R.string.err_pair_rejected)))
                     }
                 } catch (e: CancellationException) {
-                    throw e
+                    currentCoroutineContext().ensureActive()
+                    Log.e(TAG, "Wireless ADB pair interrupted while active: ${e.cause?.message ?: e.message}", e)
+                    val detail = e.cause?.message ?: e.message ?: e.javaClass.simpleName
+                    Result.failure(IllegalStateException(appContext.getString(R.string.err_pair_exception, detail), e))
                 } catch (e: Throwable) {
                     Log.e(TAG, "Wireless ADB pair failed: ${e.message}", e)
                     val detail = e.message ?: e.javaClass.simpleName
@@ -145,15 +148,16 @@ class DeskPadAdbManager private constructor(
 
     suspend fun startDaemonWithInfo(
         connectTimeoutMs: Long = 6_000L,
+        knownLocalEndpoint: Pair<String, Int>? = null,
     ): Result<DaemonLaunchResult> = withContext(Dispatchers.IO) {
         adbMutex.withLock {
             try {
-                var outcome = attemptTlsConnect(connectTimeoutMs)
+                var outcome = attemptTlsConnect(connectTimeoutMs, knownLocalEndpoint)
                 if (outcome is TlsConnectOutcome.PossibleAuthRevoked) {
                     // Distinguish genuine cert rejection from a transient Wireless Debugging toggle-off
-                    // by retrying once briefly after 250ms.
+                    // by retrying once briefly after 250ms with fresh local discovery.
                     delay(250L)
-                    outcome = attemptTlsConnect(minOf(connectTimeoutMs, 2_500L))
+                    outcome = attemptTlsConnect(minOf(connectTimeoutMs, 2_500L), knownLocalEndpoint = null)
                 }
 
                 when (outcome) {
@@ -259,14 +263,35 @@ class DeskPadAdbManager private constructor(
         }
     }
 
-    private suspend fun attemptTlsConnect(connectTimeoutMs: Long): TlsConnectOutcome {
+    private suspend fun attemptTlsConnect(
+        connectTimeoutMs: Long,
+        knownLocalEndpoint: Pair<String, Int>? = null,
+    ): TlsConnectOutcome {
         // Ensure no stale half-open connection remains before opening a fresh TLS session
         runCatching { connection.disconnect() }
         return try {
-            // Use libadb's connectTls() so it resolves only THIS device's local _adb-tls-connect._tcp
-            // endpoint and negotiates TLS 1.3 with our bounded 6s connection timeout.
+            // Resolve local _adb-tls-connect._tcp using DeskPad's own LAN-safe, IPv6-safe,
+            // FIFO-queued NsdManager resolver (avoiding libadb's AdbMdns IPv6/multi-device/leak bugs
+            // and its InterruptedException-on-timeout clash with runInterruptible).
+            var target = knownLocalEndpoint?.let { (host, port) ->
+                probeReachableConnectHost(host, port)?.let { it to port }
+            }
+            if (target == null) {
+                val discovered = WirelessPairingCoordinator.discoverLocalAdbConnectEndpoint(
+                    appContext,
+                    connectTimeoutMs,
+                ) ?: return TlsConnectOutcome.NotReachable("Local Wireless Debugging mDNS not found")
+                val reachableHost = probeReachableConnectHost(discovered.first, discovered.second)
+                    ?: return TlsConnectOutcome.NotReachable("Local ADB port ${discovered.second} unreachable")
+                target = reachableHost to discovered.second
+            }
+
+            val (connectHost, connectPort) = target
+            Log.i(TAG, "Connecting to local Wireless Debugging at $connectHost:$connectPort...")
+            // AbsAdbConnectionManager.connect(host, port) builds the exact same AdbConnection as
+            // connectTls() and negotiates TLS 1.3 via STLS with our bounded 6s setTimeout().
             val connected = runInterruptible(Dispatchers.IO) {
-                connection.connectTls(appContext, connectTimeoutMs)
+                connection.connect(connectHost, connectPort)
             }
             if (connected) {
                 TlsConnectOutcome.Connected
@@ -277,7 +302,10 @@ class DeskPadAdbManager private constructor(
             }
         } catch (e: CancellationException) {
             runCatching { connection.disconnect() }
-            throw e
+            // Only propagate CancellationException if our coroutine was genuinely cancelled;
+            // never let an internal InterruptedException masquerade as coroutine cancellation.
+            currentCoroutineContext().ensureActive()
+            TlsConnectOutcome.NotReachable(e.cause?.message ?: "ADB connect interrupted")
         } catch (e: AdbPairingRequiredException) {
             Log.w(TAG, "Wireless ADB pairing required / revoked: ${e.message}", e)
             runCatching { connection.disconnect() }
@@ -311,6 +339,29 @@ class DeskPadAdbManager private constructor(
         }
     }
 
+    private fun probeReachableConnectHost(preferredHost: String, port: Int): String? {
+        if (port !in 1024..65535) return null
+        val candidates = buildList {
+            add("127.0.0.1")
+            val cleanPreferred = preferredHost.trim()
+            if (cleanPreferred.isNotEmpty() && cleanPreferred != "127.0.0.1") {
+                add(cleanPreferred)
+            }
+        }
+        for (host in candidates) {
+            val ok = try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress(host, port), CONNECT_TCP_PROBE_TIMEOUT_MS)
+                }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) return host
+        }
+        return null
+    }
+
     private fun isDaemonListening(): Boolean {
         return try {
             Socket().use { s ->
@@ -327,17 +378,27 @@ class DeskPadAdbManager private constructor(
 
     private fun buildLaunchShellCommand(): String {
         val pkg = BuildConfig.APPLICATION_ID
-        // Portable across Pixel, Samsung One UI, Xiaomi HyperOS/MIUI, OnePlus, Motorola:
+        val fallbackApk = appContext.applicationInfo.sourceDir.replace("'", "'\\''")
+        // Portable across Pixel, Samsung One UI, Xiaomi HyperOS/MIUI, OnePlus, Motorola,
+        // including secondary users / Work Profile / Private Space:
         // Kill ONLY previously running app_process UhidDaemonMain (never the current sh subshell!),
-        // wait briefly for port 41937 to release if a previous daemon was killed, then start a fully
-        // detached session via setsid (with nohup fallback).
-        return "KILLED=0; for p in \$( (ps -Aw -o PID,ARGS 2>/dev/null || ps -A -o PID,ARGS 2>/dev/null || ps -ef) | awk '/app_process/ && /UhidDaemonMain/ && !/awk/ {print \$1}'); do kill \$p 2>/dev/null && KILLED=1 || true; done; " +
-            "[ \"\$KILLED\" = \"1\" ] && sleep 0.25; " +
-            "APK=\$(pm path $pkg | head -n 1 | cut -d: -f2); " +
+        // wait until the old daemon's SIGTERM shutdownHook finishes restoring settings and exits
+        // (up to 2.5s, then SIGKILL fallback), guard log file writability, then start detached.
+        return "PIDS=\$( (ps -Aw -o PID,ARGS 2>/dev/null || ps -A -o PID,ARGS 2>/dev/null || ps -ef) | awk '/app_process/ && /UhidDaemonMain/ && !/awk/ {print \$1}'); " +
+            "if [ -n \"\$PIDS\" ]; then " +
+            "for p in \$PIDS; do kill \$p 2>/dev/null || true; done; " +
+            "i=0; while [ \$i -lt 25 ]; do " +
+            "ALIVE=0; for p in \$PIDS; do kill -0 \$p 2>/dev/null && ALIVE=1; done; " +
+            "[ \"\$ALIVE\" = \"0\" ] && break; sleep 0.1; i=\$((i+1)); done; " +
+            "for p in \$PIDS; do kill -9 \$p 2>/dev/null || true; done; " +
+            "fi; " +
+            "APK=\$( (pm path --user current $pkg 2>/dev/null || pm path $pkg 2>/dev/null) | head -n 1 | cut -d: -f2); " +
+            "[ -z \"\$APK\" ] && APK='$fallbackApk'; " +
+            "LOG=/data/local/tmp/deskpad_daemon.log; ( : >>\"\$LOG\" ) 2>/dev/null || LOG=/dev/null; " +
             "if command -v setsid >/dev/null 2>&1; then " +
-            "(setsid sh -c \"CLASSPATH=\$APK exec app_process / me.kelstar.deskpad.daemon.UhidDaemonMain </dev/null >/data/local/tmp/deskpad_daemon.log 2>&1\" </dev/null >/dev/null 2>&1 &); " +
+            "(setsid sh -c \"CLASSPATH=\$APK exec app_process / me.kelstar.deskpad.daemon.UhidDaemonMain </dev/null >\$LOG 2>&1\" </dev/null >/dev/null 2>&1 &); " +
             "else " +
-            "(nohup sh -c \"CLASSPATH=\$APK exec app_process / me.kelstar.deskpad.daemon.UhidDaemonMain </dev/null >/data/local/tmp/deskpad_daemon.log 2>&1\" </dev/null >/dev/null 2>&1 &); " +
+            "(nohup sh -c \"CLASSPATH=\$APK exec app_process / me.kelstar.deskpad.daemon.UhidDaemonMain </dev/null >\$LOG 2>&1\" </dev/null >/dev/null 2>&1 &); " +
             "fi; " +
             "sleep 0.4; echo \"USB_ADB=\$(cmd settings get global adb_enabled 2>/dev/null || settings get global adb_enabled 2>/dev/null)\"; echo STARTED"
     }
@@ -350,8 +411,9 @@ class DeskPadAdbManager private constructor(
             try {
                 val keySpec = PKCS8EncodedKeySpec(keyFile.readBytes())
                 val priv = KeyFactory.getInstance("RSA").generatePrivate(keySpec)
-                val cert = CertificateFactory.getInstance("X.509")
-                    .generateCertificate(certFile.inputStream())
+                val cert = certFile.inputStream().use { input ->
+                    CertificateFactory.getInstance("X.509").generateCertificate(input)
+                }
                 return priv to cert
             } catch (e: Throwable) {
                 Log.w(TAG, "Regenerating ADB credentials after load error: ${e.message}")
@@ -386,6 +448,7 @@ class DeskPadAdbManager private constructor(
         private const val TAG = "DeskPadAdb"
         private const val PAIRED_MARKER_FILE = "deskpad_adb_paired"
         private const val PAIR_TCP_PROBE_TIMEOUT_MS = 3_000
+        private const val CONNECT_TCP_PROBE_TIMEOUT_MS = 1_500
         private const val SHELL_LAUNCH_TIMEOUT_MS = 8_000L
 
         @Volatile

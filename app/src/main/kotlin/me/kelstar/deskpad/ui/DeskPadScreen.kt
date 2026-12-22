@@ -90,6 +90,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -151,6 +152,7 @@ fun DeskPadScreen(
     gyroPreviewFlow: StateFlow<Pair<Float, Float>>,
     onSelectMode: (ControlMode) -> Unit,
     onTouchpadFrame: (List<TouchpadGestureEngine.TouchPoint>) -> Unit,
+    onTouchpadCancel: () -> Unit = {},
     onAirTriggerClick: () -> Unit,
     onAirTriggerHeld: (Boolean) -> Unit,
     onAirRightClick: () -> Unit,
@@ -185,6 +187,7 @@ fun DeskPadScreen(
         OledDimSurface(
             state = state,
             onTouchpadFrame = onTouchpadFrame,
+            onTouchpadCancel = onTouchpadCancel,
             onAirTriggerClick = onAirTriggerClick,
             onAirTriggerHeld = onAirTriggerHeld,
             onAirRightClick = onAirRightClick,
@@ -242,6 +245,7 @@ fun DeskPadScreen(
                     TouchpadSurface(
                         isDragging = state.isAnyDragActive,
                         onTouchpadFrame = onTouchpadFrame,
+                        onTouchpadCancel = onTouchpadCancel,
                     )
                 }
             }
@@ -295,6 +299,7 @@ fun DeskPadScreen(
                     ControlMode.TOUCHPAD -> TouchpadSurface(
                         isDragging = state.isAnyDragActive,
                         onTouchpadFrame = onTouchpadFrame,
+                        onTouchpadCancel = onTouchpadCancel,
                     )
                     ControlMode.AIR_MOUSE -> AirMouseSurface(
                         state = state,
@@ -875,6 +880,7 @@ private fun ModeSwitcherBar(
 private fun TouchpadSurface(
     isDragging: Boolean,
     onTouchpadFrame: (List<TouchpadGestureEngine.TouchPoint>) -> Unit,
+    onTouchpadCancel: () -> Unit,
 ) {
     val borderColor by animateColorAsState(
         targetValue = if (isDragging) CyanAccent else SurfaceOutline,
@@ -893,10 +899,12 @@ private fun TouchpadSurface(
             factory = { ctx ->
                 TouchpadView(ctx).apply {
                     onTouchFrame = onTouchpadFrame
+                    onTouchCancel = onTouchpadCancel
                 }
             },
             update = { view ->
                 view.onTouchFrame = onTouchpadFrame
+                view.onTouchCancel = onTouchpadCancel
             },
         )
 
@@ -976,7 +984,9 @@ private fun AirMouseSurface(
                     )
                     .pointerInput(Unit) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            // requireUnconsumed = true so tapping clickable child overlays (e.g. IMU Allow pill)
+                            // never fires a stray Left-Click / drag on the external display.
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             if (down.type != PointerType.Touch) return@awaitEachGesture
                             down.consume()
 
@@ -1059,7 +1069,7 @@ private fun AirMouseSurface(
                             true,
                         )
                         is GlassesImuState.Error -> Triple(
-                            stringResource(R.string.air_imu_active, imu.glassesName),
+                            stringResource(R.string.air_imu_retry, imu.glassesName),
                             AmberWarn,
                             true,
                         )
@@ -1140,7 +1150,7 @@ private fun AirMouseSurface(
                     )
                     .pointerInput(Unit) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             if (down.type != PointerType.Touch) return@awaitEachGesture
                             down.consume()
                             onClutchChanged(true)
@@ -1275,6 +1285,7 @@ private fun ScrollStrip(
 private fun OledDimSurface(
     state: DeskPadUiState,
     onTouchpadFrame: (List<TouchpadGestureEngine.TouchPoint>) -> Unit,
+    onTouchpadCancel: () -> Unit,
     onAirTriggerClick: () -> Unit,
     onAirTriggerHeld: (Boolean) -> Unit,
     onAirRightClick: () -> Unit,
@@ -1293,10 +1304,12 @@ private fun OledDimSurface(
                     TouchpadView(ctx).apply {
                         setBackgroundColor(android.graphics.Color.BLACK)
                         onTouchFrame = onTouchpadFrame
+                        onTouchCancel = onTouchpadCancel
                     }
                 },
                 update = { view ->
                     view.onTouchFrame = onTouchpadFrame
+                    view.onTouchCancel = onTouchpadCancel
                 },
             )
         } else {
@@ -1305,7 +1318,7 @@ private fun OledDimSurface(
                     .fillMaxSize()
                     .pointerInput(Unit) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             if (down.type != PointerType.Touch) return@awaitEachGesture
                             down.consume()
 
@@ -1418,7 +1431,7 @@ private fun OledDimSurface(
 
         Surface(
             modifier = Modifier
-                .align(if (topLeftBlockedByCutout) Alignment.TopEnd else Alignment.TopStart)
+                .align(if (topLeftBlockedByCutout) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
                 .displayCutoutPadding()
                 .padding(top = 12.dp, start = 14.dp, end = 14.dp)
                 .offset(x = shiftX, y = shiftY)

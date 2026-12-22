@@ -74,7 +74,13 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
     }
 
     private val connectMutex = Mutex()
+    // Guards only fast in-memory (activeSession, isShutDown, _state, _boundToExternalDisplay, _usbDebuggingEnabled)
+    // transitions — never held across blocking socket I/O.
+    private val stateLock = Any()
     private val activeSession = AtomicReference<SocketSession?>(null)
+
+    @Volatile
+    private var isShutDown: Boolean = false
 
     // Accessed exclusively on txExecutor to eliminate cross-thread races
     private val moveAccumulator = SubpixelAccumulator()
@@ -84,16 +90,25 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
     private val pendingClickReleases = mutableMapOf<Int, ScheduledFuture<*>>()
 
     val isActivelyConnected: Boolean
-        get() = activeSession.get()?.let { it.socket.isConnected && !it.socket.isClosed } == true &&
-            _state.value is DriverState.Ready
+        get() = synchronized(stateLock) {
+            !isShutDown &&
+                activeSession.get()?.let { it.socket.isConnected && !it.socket.isClosed } == true &&
+                _state.value is DriverState.Ready
+        }
 
     override suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
         connectMutex.withLock {
             if (isActivelyConnected) {
                 return@withLock Result.success(Unit)
             }
-            _state.value = DriverState.Connecting
-            activeSession.getAndSet(null)?.let { closeSessionSocket(it) }
+            val oldSession = synchronized(stateLock) {
+                if (isShutDown) {
+                    return@withLock Result.failure(IllegalStateException("Driver shut down"))
+                }
+                _state.value = DriverState.Connecting
+                activeSession.getAndSet(null)
+            }
+            oldSession?.let { closeSessionSocket(it) }
             executeTx {
                 resetInputStateOnTx()
             }
@@ -114,29 +129,45 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 val decoded = UhidProtocol.decodeAck(inp.read())
                 if (decoded == null || !decoded.isReady) {
                     runCatching { s.close() }
-                    _usbDebuggingEnabled.value = null
                     val msg = appContext.getString(R.string.err_uhid_unavailable)
-                    _state.value = DriverState.Error(msg)
+                    synchronized(stateLock) {
+                        if (!isShutDown) {
+                            _usbDebuggingEnabled.value = null
+                            _state.value = DriverState.Error(msg)
+                        }
+                    }
                     return@withLock Result.failure(IllegalStateException(msg))
-                }
-                if (txExecutor.isShutdown) {
-                    runCatching { s.close() }
-                    return@withLock Result.failure(IllegalStateException("Driver shut down"))
                 }
                 s.soTimeout = 0
                 val newSession = SocketSession(s, out, inp)
-                val replaced = activeSession.getAndSet(newSession)
+                var replaced: SocketSession? = null
+                val installed = synchronized(stateLock) {
+                    if (isShutDown) {
+                        false
+                    } else {
+                        replaced = activeSession.getAndSet(newSession)
+                        _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
+                        updateReadyStateLocked(decoded.isBoundExternal)
+                        true
+                    }
+                }
+                if (!installed) {
+                    runCatching { s.close() }
+                    return@withLock Result.failure(IllegalStateException("Driver shut down"))
+                }
                 if (replaced != null && replaced !== newSession) {
                     closeSessionSocket(replaced)
                 }
-                _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
-                updateReadyState(decoded.isBoundExternal)
                 Result.success(Unit)
             } catch (e: Throwable) {
                 runCatching { candidateSocket?.close() }
-                _usbDebuggingEnabled.value = null
                 val msg = appContext.getString(R.string.err_daemon_not_running)
-                _state.value = DriverState.Error(msg)
+                synchronized(stateLock) {
+                    if (!isShutDown && activeSession.get() == null) {
+                        _usbDebuggingEnabled.value = null
+                        _state.value = DriverState.Error(msg)
+                    }
+                }
                 Result.failure(e)
             }
         }
@@ -158,11 +189,16 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 val decoded = UhidProtocol.decodeAck(session.input.read())
                 session.socket.soTimeout = 0
                 if (decoded != null && decoded.isReady) {
-                    if (activeSession.get() === session) {
-                        _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
-                        updateReadyState(decoded.isBoundExternal)
+                    val stillActive = synchronized(stateLock) {
+                        if (!isShutDown && activeSession.get() === session) {
+                            _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
+                            updateReadyStateLocked(decoded.isBoundExternal)
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    deferred.complete(true)
+                    deferred.complete(stillActive)
                 } else {
                     failSession(session, DriverState.Error(appContext.getString(R.string.err_daemon_not_running)))
                     deferred.complete(false)
@@ -186,9 +222,11 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 val decoded = UhidProtocol.decodeAck(session.input.read())
                 session.socket.soTimeout = 0
                 if (decoded != null && decoded.isReady) {
-                    if (activeSession.get() === session) {
-                        _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
-                        updateReadyState(decoded.isBoundExternal)
+                    synchronized(stateLock) {
+                        if (!isShutDown && activeSession.get() === session) {
+                            _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
+                            updateReadyStateLocked(decoded.isBoundExternal)
+                        }
                     }
                 } else {
                     failSession(session, DriverState.Disconnected)
@@ -226,12 +264,30 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
     }
 
     override fun disconnect() {
-        // Atomically detach the current session so this disconnect task can never close
-        // a newer session opened by a subsequent connect() call.
-        val target = activeSession.getAndSet(null)
-        _boundToExternalDisplay.value = false
-        _usbDebuggingEnabled.value = null
-        _state.value = DriverState.Disconnected
+        val target = synchronized(stateLock) {
+            val detached = activeSession.getAndSet(null)
+            _boundToExternalDisplay.value = false
+            _usbDebuggingEnabled.value = null
+            _state.value = DriverState.Disconnected
+            detached
+        }
+        teardownDetachedSession(target)
+    }
+
+    fun shutdown() {
+        val target = synchronized(stateLock) {
+            isShutDown = true
+            val detached = activeSession.getAndSet(null)
+            _boundToExternalDisplay.value = false
+            _usbDebuggingEnabled.value = null
+            _state.value = DriverState.Disconnected
+            detached
+        }
+        teardownDetachedSession(target)
+        txExecutor.shutdown()
+    }
+
+    private fun teardownDetachedSession(target: SocketSession?) {
         val submitted = executeTx {
             resetInputStateOnTx()
             if (target != null) {
@@ -247,12 +303,7 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
         }
     }
 
-    fun shutdown() {
-        disconnect()
-        txExecutor.shutdown()
-    }
-
-    private fun updateReadyState(boundExternal: Boolean) {
+    private fun updateReadyStateLocked(boundExternal: Boolean) {
         _boundToExternalDisplay.value = boundExternal
         _state.value = DriverState.Ready(
             detail = if (boundExternal) {
@@ -271,10 +322,12 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
     private fun failSession(session: SocketSession, nextState: DriverState) {
         closeSessionSocket(session)
         // Only clear global driver state if this session is still the active one
-        if (activeSession.compareAndSet(session, null)) {
-            _boundToExternalDisplay.value = false
-            _usbDebuggingEnabled.value = null
-            _state.value = nextState
+        synchronized(stateLock) {
+            if (activeSession.compareAndSet(session, null)) {
+                _boundToExternalDisplay.value = false
+                _usbDebuggingEnabled.value = null
+                _state.value = if (isShutDown) DriverState.Disconnected else nextState
+            }
         }
     }
 

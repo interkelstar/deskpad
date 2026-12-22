@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -84,13 +85,55 @@ object UhidDaemonMain {
         uhidAccessible = uhidFile.exists() && uhidFile.canRead() && uhidFile.canWrite()
         if (!uhidAccessible) {
             System.err.println("[DeskPadDaemon] ERROR: /dev/uhid is not readable/writable. Run under shell (adb) or root.")
-            DisplayBindingHelper.unbindVirtualMouse()
+            return
+        }
+
+        // Bind loopback port FIRST as a cross-process mutex so a duplicate launch can never
+        // clobber an active daemon's /dev/uhid handle, display association, or saved settings.
+        val serverSocket = try {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(InetAddress.getByName(UhidProtocol.DAEMON_TCP_HOST), port), 4)
+            }
+        } catch (e: Throwable) {
+            System.err.println("[DeskPadDaemon] ERROR: Port $port already bound or failed: ${e.message}")
             return
         }
 
         val mouse = UhidVirtualMouse("DeskPad Virtual Mouse")
 
-        // Start from a clean zero-state before deciding whether to bind right away
+        val cleanedUp = AtomicBoolean(false)
+        fun cleanupDaemonResources() {
+            if (!cleanedUp.compareAndSet(false, true)) return
+            daemonRunning = false
+            try {
+                activeClientSocket.getAndSet(null)?.close()
+            } catch (_: Throwable) {
+            }
+            synchronized(mouseLock) {
+                cancelPendingScaleRefresh()
+                mouse.close()
+                DisplayBindingHelper.unbindVirtualMouse()
+                isBoundToExternalDisplay = false
+                boundExternalDisplayId = null
+            }
+            bgExecutor.shutdownNow()
+            // Release port 41937 LAST — after unbindVirtualMouse() and saved-settings restoration
+            // finish — so a restarting daemon cannot overlap teardown.
+            try {
+                serverSocket.close()
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Ensure SIGTERM (e.g. kill $p on restart or adbd stop) cleanly closes /dev/uhid and restores settings
+        val shutdownHook = Thread({
+            cleanupDaemonResources()
+        }, "deskpad-daemon-shutdown")
+        runCatching { Runtime.getRuntime().addShutdownHook(shutdownHook) }
+
+        // Start from a clean zero-state (recovering any crash-persisted settings if present)
+        // before deciding whether to bind right away.
         DisplayBindingHelper.unbindVirtualMouse()
         refreshExternalDisplayBinding(mouse, isInitialStartup = true)
         lastObservedExternalDisplayId = boundExternalDisplayId
@@ -129,21 +172,6 @@ object UhidDaemonMain {
             }
         }, 1_000L, 1_000L, TimeUnit.MILLISECONDS)
 
-        val serverSocket = try {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName(UhidProtocol.DAEMON_TCP_HOST), port), 4)
-            }
-        } catch (e: Throwable) {
-            System.err.println("[DeskPadDaemon] ERROR: Port $port already bound or failed: ${e.message}")
-            synchronized(mouseLock) {
-                mouse.close()
-                DisplayBindingHelper.unbindVirtualMouse()
-            }
-            bgExecutor.shutdownNow()
-            return
-        }
-
         println("[DeskPadDaemon] Ready (boundExternal=$isBoundToExternalDisplay, displayId=$boundExternalDisplayId, mouseOpen=${mouse.isOpen}). Waiting for DeskPad connections...")
         System.out.flush()
         try {
@@ -164,11 +192,7 @@ object UhidDaemonMain {
                 val worker = Thread({
                     val keepRunning = handleClient(client, mouse)
                     if (!keepRunning) {
-                        daemonRunning = false
-                        try {
-                            serverSocket.close()
-                        } catch (_: Throwable) {
-                        }
+                        cleanupDaemonResources()
                     }
                 }, "deskpad-client-${clientSeq.incrementAndGet()}")
                 worker.isDaemon = true
@@ -179,20 +203,8 @@ object UhidDaemonMain {
                 System.err.println("[DeskPadDaemon] Stopped: ${e.message}")
             }
         } finally {
-            try {
-                activeClientSocket.getAndSet(null)?.close()
-            } catch (_: Throwable) {
-            }
-            cancelPendingScaleRefresh()
-            try {
-                serverSocket.close()
-            } catch (_: Throwable) {
-            }
-            synchronized(mouseLock) {
-                mouse.close()
-                DisplayBindingHelper.unbindVirtualMouse()
-            }
-            bgExecutor.shutdownNow()
+            runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+            cleanupDaemonResources()
             println("[DeskPadDaemon] Shutdown complete.")
         }
     }

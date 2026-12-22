@@ -6,7 +6,10 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import java.io.File
+import java.util.Properties
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Binds our virtual UHID mouse port ([UhidProtocol.UHID_PHYS_PORT]) exclusively to any connected
@@ -33,6 +36,8 @@ object DisplayBindingHelper {
         val densityDpi: Int = 200,
         val detail: String,
     )
+
+    private val savedSettingsLock = Any()
 
     @Volatile
     private var savedTopologySetting: String? = null
@@ -119,16 +124,23 @@ object DisplayBindingHelper {
             }
         } catch (_: Throwable) {
         }
+        loadPersistedSavedSettingsIfUnloaded()
         restorePhoneDisplayTopology()
         restorePointerScale()
+        clearPersistedSavedSettingsFile()
     }
 
     fun setSystemPointerScale(scale: Float) {
         val clamped = scale.coerceIn(1.0f, 3.0f)
         try {
-            if (savedPointerScale == null) {
-                savedPointerScale = runCommandOutput("settings", "get", "system", POINTER_SCALE_KEY)?.trim()
-                    ?: "null"
+            synchronized(savedSettingsLock) {
+                loadPersistedSavedSettingsIfUnloaded()
+                if (savedPointerScale == null) {
+                    val current = runCommandOutput("settings", "get", "system", POINTER_SCALE_KEY)
+                    val normalized = normalizeOriginalSettingValue(current) ?: return
+                    savedPointerScale = normalized
+                    persistSavedSettingsLocked()
+                }
             }
             val formatted = String.format(java.util.Locale.US, "%.2f", clamped)
             runCommandQuietly("settings", "put", "system", POINTER_SCALE_KEY, formatted)
@@ -153,14 +165,11 @@ object DisplayBindingHelper {
     }
 
     private fun restorePointerScale() {
-        val original = savedPointerScale
-        savedPointerScale = null
+        val original = synchronized(savedSettingsLock) {
+            savedPointerScale.also { savedPointerScale = null }
+        } ?: return
         try {
-            val cmd = if (original.isNullOrBlank() || original == "null" || original == "1.50" || original == "1.52") {
-                arrayOf("settings", "delete", "system", POINTER_SCALE_KEY)
-            } else {
-                arrayOf("settings", "put", "system", POINTER_SCALE_KEY, original)
-            }
+            val cmd = buildRestoreSettingCommand("system", POINTER_SCALE_KEY, original)
             runCommandQuietly(*cmd)
         } catch (_: Throwable) {
         }
@@ -288,10 +297,13 @@ object DisplayBindingHelper {
 
     private fun lockCursorOutOfPhoneDisplay() {
         try {
-            if (savedTopologySetting == null) {
-                val current = runCommandOutput("settings", "get", "secure", TOPOLOGY_KEY)?.trim()
-                if (!current.isNullOrBlank() && current != "null" && current != "0") {
-                    savedTopologySetting = current
+            synchronized(savedSettingsLock) {
+                loadPersistedSavedSettingsIfUnloaded()
+                if (savedTopologySetting == null) {
+                    val current = runCommandOutput("settings", "get", "secure", TOPOLOGY_KEY)
+                    val normalized = normalizeOriginalSettingValue(current) ?: return
+                    savedTopologySetting = normalized
+                    persistSavedSettingsLocked()
                 }
             }
             runCommandQuietly("settings", "put", "secure", TOPOLOGY_KEY, "0")
@@ -300,9 +312,68 @@ object DisplayBindingHelper {
     }
 
     private fun restorePhoneDisplayTopology() {
-        val original = savedTopologySetting ?: "1"
-        savedTopologySetting = null
-        runCommandQuietly("settings", "put", "secure", TOPOLOGY_KEY, original)
+        val original = synchronized(savedSettingsLock) {
+            savedTopologySetting.also { savedTopologySetting = null }
+        } ?: return
+        val cmd = buildRestoreSettingCommand("secure", TOPOLOGY_KEY, original)
+        runCommandQuietly(*cmd)
+    }
+
+    internal fun normalizeOriginalSettingValue(raw: String?): String? {
+        if (raw == null) return null
+        val trimmed = raw.trim()
+        return if (trimmed.isEmpty() || trimmed == "null") SENTINEL_UNSET else trimmed
+    }
+
+    internal fun buildRestoreSettingCommand(
+        namespace: String,
+        key: String,
+        savedValue: String,
+    ): Array<String> {
+        return if (savedValue == SENTINEL_UNSET || savedValue.isBlank() || savedValue == "null") {
+            arrayOf("settings", "delete", namespace, key)
+        } else {
+            arrayOf("settings", "put", namespace, key, savedValue)
+        }
+    }
+
+    private fun loadPersistedSavedSettingsIfUnloaded() {
+        synchronized(savedSettingsLock) {
+            if (savedTopologySetting != null && savedPointerScale != null) return
+            val file = File(SAVED_SETTINGS_PATH)
+            if (!file.exists()) return
+            runCatching {
+                val props = Properties()
+                file.inputStream().use { props.load(it) }
+                if (savedTopologySetting == null) {
+                    props.getProperty(PROP_TOPOLOGY)?.takeIf { it.isNotBlank() }?.let {
+                        savedTopologySetting = it
+                    }
+                }
+                if (savedPointerScale == null) {
+                    props.getProperty(PROP_POINTER_SCALE)?.takeIf { it.isNotBlank() }?.let {
+                        savedPointerScale = it
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistSavedSettingsLocked() {
+        runCatching {
+            val props = Properties()
+            savedTopologySetting?.let { props.setProperty(PROP_TOPOLOGY, it) }
+            savedPointerScale?.let { props.setProperty(PROP_POINTER_SCALE, it) }
+            File(SAVED_SETTINGS_PATH).outputStream().use { props.store(it, "DeskPad pre-bind settings") }
+        }
+    }
+
+    private fun clearPersistedSavedSettingsFile() {
+        synchronized(savedSettingsLock) {
+            if (savedTopologySetting == null && savedPointerScale == null) {
+                runCatching { File(SAVED_SETTINGS_PATH).delete() }
+            }
+        }
     }
 
     fun launchDeskPadOnPhoneDisplay(packageName: String = "me.kelstar.deskpad") {
@@ -332,38 +403,21 @@ object DisplayBindingHelper {
     }
 
     private fun runCommandQuietly(vararg cmd: String) {
-        var proc: Process? = null
-        try {
-            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            runCatching { proc.outputStream.close() }
-            runCatching { proc.inputStream.bufferedReader().use { it.readText() } }
-            val finished = proc.waitFor(3_000L, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-            }
-        } catch (_: Throwable) {
-        } finally {
-            proc?.let { closeProcessStreams(it) }
-        }
+        runBoundedProcess(
+            timeoutMs = 3_000L,
+            requireZeroExit = false,
+            captureOutput = false,
+            cmd = cmd,
+        )
     }
 
     private fun runBoundedCommandOutput(timeoutMs: Long, vararg cmd: String): String? {
-        var proc: Process? = null
-        return try {
-            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            runCatching { proc.outputStream.close() }
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-                return null
-            }
-            if (proc.exitValue() != 0) return null
-            proc.inputStream.bufferedReader().use { it.readText() }
-        } catch (_: Throwable) {
-            null
-        } finally {
-            proc?.let { closeProcessStreams(it) }
-        }
+        return runBoundedProcess(
+            timeoutMs = timeoutMs,
+            requireZeroExit = true,
+            captureOutput = true,
+            cmd = cmd,
+        )
     }
 
     fun readCursorSpriteDebugLine(): String? {
@@ -385,14 +439,69 @@ object DisplayBindingHelper {
     }
 
     private fun runCommandOutput(vararg cmd: String): String? {
+        return runBoundedProcess(
+            timeoutMs = 5_000L,
+            requireZeroExit = true,
+            captureOutput = true,
+            cmd = cmd,
+        )
+    }
+
+    /**
+     * Executes a child process with a genuine wall-clock timeout and concurrent stdout/stderr
+     * draining on a daemon gobbler thread — preventing both >64KB pipe-buffer deadlocks and
+     * indefinite blocking when a system service (`dumpsys` / `settings` / `input`) stalls.
+     */
+    internal fun runBoundedProcess(
+        timeoutMs: Long,
+        requireZeroExit: Boolean,
+        captureOutput: Boolean,
+        vararg cmd: String,
+    ): String? {
         var proc: Process? = null
+        var readerThread: Thread? = null
         return try {
-            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            runCatching { proc.outputStream.close() }
-            val out = proc.inputStream.bufferedReader().use { it.readText() }
-            proc.waitFor(5_000L, TimeUnit.MILLISECONDS)
-            out
+            val started = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            proc = started
+            runCatching { started.outputStream.close() }
+
+            val captured = AtomicReference<String?>(null)
+            val gobbler = Thread({
+                try {
+                    started.inputStream.use { inp ->
+                        if (captureOutput) {
+                            captured.set(inp.bufferedReader().readText())
+                        } else {
+                            val drainBuf = ByteArray(1024)
+                            while (inp.read(drainBuf) >= 0) {
+                                // Drain merged stdout/stderr so child never blocks on pipe buffer
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }, "deskpad-proc-gobbler").apply {
+                isDaemon = true
+                start()
+            }
+            readerThread = gobbler
+
+            val finished = started.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                started.destroyForcibly()
+                closeProcessStreams(started)
+                gobbler.interrupt()
+                runCatching { gobbler.join(200L) }
+                return null
+            }
+            runCatching { gobbler.join(300L) }
+            if (requireZeroExit && started.exitValue() != 0) {
+                return null
+            }
+            if (captureOutput) captured.get() ?: "" else ""
         } catch (_: Throwable) {
+            proc?.let { runCatching { it.destroyForcibly() } }
+            readerThread?.interrupt()
             null
         } finally {
             proc?.let { closeProcessStreams(it) }
@@ -530,6 +639,10 @@ object DisplayBindingHelper {
 
     private const val TOPOLOGY_KEY = "include_default_display_in_topology"
     private const val POINTER_SCALE_KEY = "pointer_scale"
+    private const val SAVED_SETTINGS_PATH = "/data/local/tmp/deskpad_saved_settings.prop"
+    private const val PROP_TOPOLOGY = "topology"
+    private const val PROP_POINTER_SCALE = "pointer_scale"
+    internal const val SENTINEL_UNSET = "__UNSET__"
 
     // Android android.view.Display constants (kept numeric so DisplayBindingHelper stays unit-testable)
     internal const val DISPLAY_TYPE_UNKNOWN = 0

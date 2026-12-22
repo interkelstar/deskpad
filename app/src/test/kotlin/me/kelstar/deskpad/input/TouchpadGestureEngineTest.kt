@@ -215,4 +215,64 @@ class TouchpadGestureEngineTest {
         assertTrue(cb.isDragging)
         assertEquals(listOf(MouseButton.LEFT to true), cb.buttonEvents)
     }
+
+    @Test
+    fun threeFingerStaggeredTap_triggersMiddleClickWithoutScroll() {
+        var now = 1000L
+        val cb = RecordingCallbacks()
+        val engine = TouchpadGestureEngine(cb) { now }
+        val settings = PointerSettings()
+
+        // Realistic staggered 1 -> 2 -> 3 landing (~180px apart per finger)
+        engine.onTouchFrame(listOf(TouchpadGestureEngine.TouchPoint(1, 200f, 500f)), settings)
+        now += 12L
+        engine.onTouchFrame(
+            listOf(
+                TouchpadGestureEngine.TouchPoint(1, 201f, 500f),
+                TouchpadGestureEngine.TouchPoint(2, 380f, 505f),
+            ),
+            settings,
+        )
+        now += 12L
+        engine.onTouchFrame(
+            listOf(
+                TouchpadGestureEngine.TouchPoint(1, 202f, 501f),
+                TouchpadGestureEngine.TouchPoint(2, 381f, 505f),
+                TouchpadGestureEngine.TouchPoint(3, 560f, 508f),
+            ),
+            settings,
+        )
+        // Staggered 3 -> 2 -> 1 -> 0 lift
+        now += 40L
+        engine.onTouchFrame(
+            listOf(
+                TouchpadGestureEngine.TouchPoint(1, 202f, 501f),
+                TouchpadGestureEngine.TouchPoint(2, 381f, 505f),
+            ),
+            settings,
+        )
+        now += 15L
+        engine.onTouchFrame(listOf(TouchpadGestureEngine.TouchPoint(1, 203f, 502f)), settings)
+        now += 15L
+        engine.onTouchFrame(emptyList(), settings)
+
+        assertEquals(listOf(MouseButton.MIDDLE), cb.clicks)
+        assertTrue(cb.scrolls.isEmpty())
+        assertTrue(cb.moves.isEmpty())
+    }
+
+    @Test
+    fun resetDuringTap_doesNotEmitPhantomClick() {
+        var now = 1000L
+        val cb = RecordingCallbacks()
+        val engine = TouchpadGestureEngine(cb) { now }
+        val settings = PointerSettings()
+
+        engine.onTouchFrame(listOf(TouchpadGestureEngine.TouchPoint(1, 100f, 100f)), settings)
+        now += 50L
+        engine.reset() // Simulates MotionEvent.ACTION_CANCEL / detach
+
+        assertTrue(cb.clicks.isEmpty())
+        assertTrue(cb.buttonEvents.isEmpty())
+    }
 }

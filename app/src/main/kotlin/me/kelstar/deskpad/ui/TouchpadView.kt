@@ -23,6 +23,7 @@ import me.kelstar.deskpad.input.TouchpadGestureEngine
 class TouchpadView(context: Context) : View(context) {
 
     var onTouchFrame: ((List<TouchpadGestureEngine.TouchPoint>) -> Unit)? = null
+    var onTouchCancel: (() -> Unit)? = null
 
     private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
     private val activePoints = mutableListOf<PointF>()
@@ -70,6 +71,13 @@ class TouchpadView(context: Context) : View(context) {
             Log.d(TAG, "${MotionEvent.actionToString(action)} ptrs=${event.pointerCount}")
         }
 
+        if (action == MotionEvent.ACTION_CANCEL) {
+            activePoints.clear()
+            onTouchCancel?.invoke()
+            invalidate()
+            return true
+        }
+
         val leavingIndex = if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP) {
             event.actionIndex
         } else {
@@ -79,22 +87,20 @@ class TouchpadView(context: Context) : View(context) {
         activePoints.clear()
         val points = mutableListOf<TouchpadGestureEngine.TouchPoint>()
 
-        if (action != MotionEvent.ACTION_CANCEL) {
-            for (i in 0 until event.pointerCount) {
-                if (i == leavingIndex) continue
-                val tool = event.getToolType(i)
-                if (tool == MotionEvent.TOOL_TYPE_MOUSE) continue
-                val x = event.getX(i)
-                val y = event.getY(i)
-                activePoints.add(PointF(x, y))
-                points.add(
-                    TouchpadGestureEngine.TouchPoint(
-                        id = event.getPointerId(i).toLong(),
-                        x = x,
-                        y = y,
-                    )
+        for (i in 0 until event.pointerCount) {
+            if (i == leavingIndex) continue
+            val tool = event.getToolType(i)
+            if (tool == MotionEvent.TOOL_TYPE_MOUSE) continue
+            val x = event.getX(i)
+            val y = event.getY(i)
+            activePoints.add(PointF(x, y))
+            points.add(
+                TouchpadGestureEngine.TouchPoint(
+                    id = event.getPointerId(i).toLong(),
+                    x = x,
+                    y = y,
                 )
-            }
+            )
         }
 
         onTouchFrame?.invoke(points)
@@ -105,7 +111,7 @@ class TouchpadView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         if (activePoints.isNotEmpty()) {
             activePoints.clear()
-            onTouchFrame?.invoke(emptyList())
+            onTouchCancel?.invoke()
         }
         super.onDetachedFromWindow()
     }

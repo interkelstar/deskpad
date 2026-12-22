@@ -144,6 +144,20 @@ class TouchpadGestureEngine(
             }
         }
 
+        // During MULTI_FINGER_MAYBE_TAP, Android delivers 3-finger landings (2 -> 3) and
+        // staggered lifts (3 -> 2) as separate MotionEvents whose centroid jumps by ~1 finger width.
+        // Re-anchor on pointer-count changes while >= 2 fingers remain so 3-finger taps aren't
+        // misclassified as 2-finger scrolls.
+        if (phase == GesturePhase.MULTI_FINGER_MAYBE_TAP && count >= 2 && count != lastPointerCount) {
+            downStartX = cx
+            downStartY = cy
+            lastX = cx
+            lastY = cy
+            lastEventTimeMs = now
+            lastPointerCount = count
+            return
+        }
+
         // If 2-finger gesture drops back down to 1 finger (e.g. palm lifted), recover to 1-finger move
         // seamlessly instead of freezing!
         if ((phase == GesturePhase.MULTI_FINGER_MAYBE_TAP || phase == GesturePhase.TWO_FINGER_SCROLL) && count == 1) {

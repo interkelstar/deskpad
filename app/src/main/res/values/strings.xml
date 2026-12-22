@@ -46,6 +46,7 @@
     <string name="air_center">Center</string>
     <string name="air_imu_active">IMU • %1$s</string>
     <string name="air_imu_allow">IMU • %1$s • Allow</string>
+    <string name="air_imu_retry">IMU • %1$s • Retry</string>
 
     <!-- Accessibility conflict banner -->
     <string name="a11y_conflict_title">Accessibility gesture conflict: %1$s</string>

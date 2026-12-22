@@ -212,4 +212,50 @@ class DisplayBindingHelperTest {
         assertFalse(DeskPadAdbManager.isLibAdbHandshakeFailure(IOException("Could not find any valid host address or port")))
         assertFalse(DeskPadAdbManager.isLibAdbHandshakeFailure(InterruptedException("Timed out")))
     }
+
+    @Test
+    fun savedSettingsNormalizationAndRestore_preservesUserValuesAndDeletesUnset() {
+        assertNull(DisplayBindingHelper.normalizeOriginalSettingValue(null))
+        assertEquals(DisplayBindingHelper.SENTINEL_UNSET, DisplayBindingHelper.normalizeOriginalSettingValue("null\n"))
+        assertEquals(DisplayBindingHelper.SENTINEL_UNSET, DisplayBindingHelper.normalizeOriginalSettingValue("  "))
+        assertEquals("0", DisplayBindingHelper.normalizeOriginalSettingValue("0\n"))
+        assertEquals("1.50", DisplayBindingHelper.normalizeOriginalSettingValue("1.50\r\n"))
+        assertEquals("2.2", DisplayBindingHelper.normalizeOriginalSettingValue("2.2"))
+
+        assertEquals(
+            listOf("settings", "delete", "system", "pointer_scale"),
+            DisplayBindingHelper.buildRestoreSettingCommand("system", "pointer_scale", DisplayBindingHelper.SENTINEL_UNSET).toList(),
+        )
+        assertEquals(
+            listOf("settings", "put", "system", "pointer_scale", "1.50"),
+            DisplayBindingHelper.buildRestoreSettingCommand("system", "pointer_scale", "1.50").toList(),
+        )
+        assertEquals(
+            listOf("settings", "put", "secure", "include_default_display_in_topology", "0"),
+            DisplayBindingHelper.buildRestoreSettingCommand("secure", "include_default_display_in_topology", "0").toList(),
+        )
+    }
+
+    @Test
+    fun runBoundedProcess_enforcesTimeoutAndDrainsLargeOutput() {
+        val startMs = System.currentTimeMillis()
+        val timedOut = DisplayBindingHelper.runBoundedProcess(
+            timeoutMs = 200L,
+            requireZeroExit = false,
+            captureOutput = true,
+            "sh", "-c", "sleep 5",
+        )
+        val elapsedMs = System.currentTimeMillis() - startMs
+        assertNull(timedOut)
+        assertTrue("Expected timeout well under 2s, took ${elapsedMs}ms", elapsedMs < 2_000L)
+
+        // > 100 KB output would deadlock if waitFor ran before draining stdout
+        val largeOut = DisplayBindingHelper.runBoundedProcess(
+            timeoutMs = 3_000L,
+            requireZeroExit = true,
+            captureOutput = true,
+            "sh", "-c", "dd if=/dev/zero bs=1024 count=128 2>/dev/null | tr '\\0' 'A'",
+        )
+        assertEquals(128 * 1024, largeOut?.length)
+    }
 }

@@ -23,12 +23,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 sealed interface WirelessPairingState {
     data object Idle : WirelessPairingState
@@ -42,8 +45,9 @@ sealed interface WirelessPairingState {
 }
 
 /**
- * Discovers Android's local Wireless Debugging pairing service (_adb-tls-pairing._tcp) via NsdManager
- * and shows a Direct Reply notification so the user can enter the 6-digit pairing code directly
+ * Discovers Android's local Wireless Debugging pairing/connect services via NsdManager
+ * with strict local-device verification (LAN-safe, IPv6-safe, FIFO-queued resolves) and
+ * shows a Direct Reply notification so the user can enter the 6-digit pairing code directly
  * while viewing Android's Developer Options without leaving the pairing dialog.
  */
 object WirelessPairingCoordinator {
@@ -59,6 +63,39 @@ object WirelessPairingCoordinator {
     private const val SERVICE_TYPE_CONNECT = "_adb-tls-connect._tcp."
     private const val DISCOVERY_TIMEOUT_MS = 180_000L
 
+    /**
+     * Wraps an NsdManager.DiscoveryListener so stopping before onDiscoveryStarted() never
+     * leaks the listener (it auto-stops inside onDiscoveryStarted() if already cancelled).
+     */
+    private class ManagedDiscovery(
+        private val nsd: NsdManager,
+        val listener: NsdManager.DiscoveryListener,
+    ) {
+        private val started = AtomicBoolean(false)
+        private val stopRequested = AtomicBoolean(false)
+        private val stopped = AtomicBoolean(false)
+
+        fun markStarted() {
+            started.set(true)
+            if (stopRequested.get()) {
+                stopNow()
+            }
+        }
+
+        fun requestStop() {
+            stopRequested.set(true)
+            if (started.get()) {
+                stopNow()
+            }
+        }
+
+        private fun stopNow() {
+            if (stopped.compareAndSet(false, true)) {
+                runCatching { nsd.stopServiceDiscovery(listener) }
+            }
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val opLock = Any()
     private val operationGen = AtomicLong(0L)
@@ -67,16 +104,8 @@ object WirelessPairingCoordinator {
     private val _state = MutableStateFlow<WirelessPairingState>(WirelessPairingState.Idle)
     val state: StateFlow<WirelessPairingState> = _state.asStateFlow()
 
-    @Volatile
-    private var nsdManager: NsdManager? = null
-
-    @Volatile
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
-
-    @Volatile
+    private var activeDiscovery: ManagedDiscovery? = null
     private var discoveryTimeoutJob: Job? = null
-
-    @Volatile
     private var activeOperationJob: Job? = null
 
     @Volatile
@@ -86,24 +115,123 @@ object WirelessPairingCoordinator {
         onDaemonStartedCallback = callback
     }
 
+    /**
+     * One-shot, LAN-safe, IPv6-safe local discovery for `_adb-tls-connect._tcp.` with FIFO-queued
+     * resolution and leak-free early cancellation. Returns (connectHost, port) for THIS device or null on timeout.
+     */
+    internal suspend fun discoverLocalAdbConnectEndpoint(
+        context: Context,
+        timeoutMs: Long,
+    ): Pair<String, Int>? {
+        val appCtx = context.applicationContext
+        val nsd = appCtx.getSystemService(NsdManager::class.java) ?: return null
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val done = AtomicBoolean(false)
+                val queueLock = Any()
+                val pendingQueue = ArrayDeque<NsdServiceInfo>()
+                var resolvingInFlight = false
+                var managedRef: ManagedDiscovery? = null
+
+                fun finish(result: Pair<String, Int>?) {
+                    if (done.compareAndSet(false, true)) {
+                        managedRef?.requestStop()
+                        if (cont.isActive) {
+                            cont.resume(result)
+                        }
+                    }
+                }
+
+                fun drainNext() {
+                    if (done.get()) return
+                    val next = synchronized(queueLock) {
+                        if (resolvingInFlight || pendingQueue.isEmpty()) return
+                        resolvingInFlight = true
+                        pendingQueue.removeFirst()
+                    }
+                    @Suppress("DEPRECATION")
+                    nsd.resolveService(next, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                            Log.d(TAG, "One-shot connect resolve failed ($errorCode) for ${serviceInfo.serviceName}")
+                            synchronized(queueLock) { resolvingInFlight = false }
+                            drainNext()
+                        }
+
+                        override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                            synchronized(queueLock) { resolvingInFlight = false }
+                            if (done.get()) return
+                            @Suppress("DEPRECATION")
+                            val host = serviceInfo.host?.hostAddress
+                            val port = serviceInfo.port
+                            val localIps = collectLocalIpAddresses()
+                            if (isLocalDeviceAddress(host, localIps) && isLocalPortBound(port)) {
+                                val resolvedHost = resolvePairingConnectHost(host)
+                                Log.i(TAG, "Resolved local ADB connect endpoint: $resolvedHost:$port (raw=$host)")
+                                finish(resolvedHost to port)
+                            } else {
+                                Log.d(TAG, "Ignoring non-local or unbound connect service: $host:$port")
+                                drainNext()
+                            }
+                        }
+                    })
+                }
+
+                val listener = object : NsdManager.DiscoveryListener {
+                    override fun onDiscoveryStarted(regType: String) {
+                        managedRef?.markStarted()
+                    }
+
+                    override fun onServiceFound(service: NsdServiceInfo) {
+                        if (done.get()) return
+                        synchronized(queueLock) { pendingQueue.addLast(service) }
+                        drainNext()
+                    }
+
+                    override fun onServiceLost(service: NsdServiceInfo) = Unit
+                    override fun onDiscoveryStopped(serviceType: String) = Unit
+
+                    override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                        Log.w(TAG, "One-shot connect discovery failed: $errorCode")
+                        finish(null)
+                    }
+
+                    override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+                }
+
+                val managed = ManagedDiscovery(nsd, listener)
+                managedRef = managed
+                cont.invokeOnCancellation {
+                    done.set(true)
+                    managed.requestStop()
+                }
+                try {
+                    nsd.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, listener)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "One-shot connect discoverServices threw: ${e.message}")
+                    finish(null)
+                }
+            }
+        }
+    }
+
     fun startNotificationPairingFlow(context: Context) {
         val appCtx = context.applicationContext
         ensureNotificationChannel(appCtx)
-        val opGen = beginNewOperation()
-        val discGen = discoveryGen.incrementAndGet()
-
-        _state.value = WirelessPairingState.SearchingPairingService
-        showSearchingNotification(appCtx)
-
         val nsd = appCtx.getSystemService(NsdManager::class.java) ?: run {
-            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_nsd_unavailable))
+            synchronized(opLock) {
+                beginNewOperationLocked()
+                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_nsd_unavailable))
+            }
             return
         }
-        nsdManager = nsd
 
         val queueLock = Any()
         val pendingQueue = ArrayDeque<NsdServiceInfo>()
         var resolvingInFlight = false
+
+        var opGen = 0L
+        var discGen = 0L
+        var managed: ManagedDiscovery? = null
 
         fun drainNext() {
             if (discoveryGen.get() != discGen || operationGen.get() != opGen) return
@@ -122,18 +250,26 @@ object WirelessPairingCoordinator {
 
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                     synchronized(queueLock) { resolvingInFlight = false }
-                    if (discoveryGen.get() != discGen || operationGen.get() != opGen) return
                     @Suppress("DEPRECATION")
                     val host = serviceInfo.host?.hostAddress
                     val port = serviceInfo.port
                     val localIps = collectLocalIpAddresses()
-                    if (port > 0 && isLocalDeviceAddress(host, localIps)) {
+                    if (isLocalDeviceAddress(host, localIps) && isLocalPortBound(port)) {
                         val resolvedHost = resolvePairingConnectHost(host)
-                        Log.i(TAG, "Resolved local pairing service: $resolvedHost:$port (raw=$host)")
-                        _state.value = WirelessPairingState.PairingServiceFound(resolvedHost, port)
-                        showCodeInputNotification(appCtx, resolvedHost, port)
+                        val updated = synchronized(opLock) {
+                            if (discoveryGen.get() != discGen || operationGen.get() != opGen) {
+                                false
+                            } else {
+                                _state.value = WirelessPairingState.PairingServiceFound(resolvedHost, port)
+                                true
+                            }
+                        }
+                        if (updated) {
+                            Log.i(TAG, "Resolved local pairing service: $resolvedHost:$port (raw=$host)")
+                            showCodeInputNotification(appCtx, resolvedHost, port)
+                        }
                     } else {
-                        Log.d(TAG, "Ignoring non-local pairing service: $host:$port")
+                        Log.d(TAG, "Ignoring non-local or stale pairing service: $host:$port")
                     }
                     drainNext()
                 }
@@ -143,6 +279,7 @@ object WirelessPairingCoordinator {
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {
                 Log.i(TAG, "mDNS discovery started for $regType")
+                managed?.markStarted()
             }
 
             override fun onServiceFound(service: NsdServiceInfo) {
@@ -156,49 +293,85 @@ object WirelessPairingCoordinator {
             override fun onDiscoveryStopped(serviceType: String) = Unit
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                if (discoveryGen.get() != discGen || operationGen.get() != opGen) return
-                Log.e(TAG, "Start discovery failed: $errorCode")
-                cancelOngoingNotification(appCtx)
-                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_start_failed, errorCode))
+                val shouldUpdate = synchronized(opLock) {
+                    if (discoveryGen.get() != discGen || operationGen.get() != opGen) {
+                        false
+                    } else {
+                        stopDiscoveryLocked()
+                        _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_start_failed, errorCode))
+                        true
+                    }
+                }
+                if (shouldUpdate) {
+                    Log.e(TAG, "Start discovery failed: $errorCode")
+                    cancelOngoingNotification(appCtx)
+                }
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
         }
 
-        discoveryListener = listener
-        try {
-            nsd.discoverServices(SERVICE_TYPE_PAIRING, NsdManager.PROTOCOL_DNS_SD, listener)
-            discoveryTimeoutJob = scope.launch {
-                delay(DISCOVERY_TIMEOUT_MS)
-                if (operationGen.get() == opGen &&
-                    (_state.value is WirelessPairingState.SearchingPairingService ||
-                        _state.value is WirelessPairingState.PairingServiceFound)
-                ) {
-                    stopDiscovery()
-                    cancelOngoingNotification(appCtx)
-                    _state.value = WirelessPairingState.Idle
+        val createdManaged = ManagedDiscovery(nsd, listener)
+        managed = createdManaged
+
+        val startedOk = synchronized(opLock) {
+            opGen = beginNewOperationLocked()
+            discGen = discoveryGen.incrementAndGet()
+            _state.value = WirelessPairingState.SearchingPairingService
+            activeDiscovery = createdManaged
+            try {
+                nsd.discoverServices(SERVICE_TYPE_PAIRING, NsdManager.PROTOCOL_DNS_SD, listener)
+                val capturedOpGen = opGen
+                discoveryTimeoutJob = scope.launch {
+                    delay(DISCOVERY_TIMEOUT_MS)
+                    val timedOut = synchronized(opLock) {
+                        if (operationGen.get() == capturedOpGen &&
+                            (_state.value is WirelessPairingState.SearchingPairingService ||
+                                _state.value is WirelessPairingState.PairingServiceFound)
+                        ) {
+                            stopDiscoveryLocked()
+                            _state.value = WirelessPairingState.Idle
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (timedOut) {
+                        cancelOngoingNotification(appCtx)
+                    }
                 }
+                true
+            } catch (e: Throwable) {
+                stopDiscoveryLocked()
+                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
+                false
             }
-        } catch (e: Throwable) {
+        }
+        if (startedOk) {
+            showSearchingNotification(appCtx)
+        } else {
             cancelOngoingNotification(appCtx)
-            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
         }
     }
 
     fun clearStatus(context: Context? = null) {
-        val current = _state.value
-        if (current is WirelessPairingState.Error ||
-            current is WirelessPairingState.WaitingForWirelessDebugging ||
-            current is WirelessPairingState.SearchingPairingService ||
-            current is WirelessPairingState.PairingServiceFound
-        ) {
-            beginNewOperation()
-            if (context != null) {
-                cancelOngoingNotification(context.applicationContext)
+        val shouldCancelNotification = synchronized(opLock) {
+            val current = _state.value
+            if (current is WirelessPairingState.Error ||
+                current is WirelessPairingState.WaitingForWirelessDebugging ||
+                current is WirelessPairingState.SearchingPairingService ||
+                current is WirelessPairingState.PairingServiceFound
+            ) {
+                beginNewOperationLocked()
+                _state.value = WirelessPairingState.Idle
+                true
+            } else {
+                stopDiscoveryLocked()
+                false
             }
-            _state.value = WirelessPairingState.Idle
-        } else {
-            stopDiscovery()
+        }
+        if (shouldCancelNotification && context != null) {
+            cancelOngoingNotification(context.applicationContext)
         }
     }
 
@@ -206,12 +379,16 @@ object WirelessPairingCoordinator {
         clearStatus(context)
     }
 
-    private fun beginNewOperation(): Long = synchronized(opLock) {
+    private fun beginNewOperationLocked(): Long {
         val gen = operationGen.incrementAndGet()
         activeOperationJob?.cancel()
         activeOperationJob = null
-        stopDiscovery()
-        gen
+        stopDiscoveryLocked()
+        return gen
+    }
+
+    private fun beginNewOperation(): Long = synchronized(opLock) {
+        beginNewOperationLocked()
     }
 
     private fun launchTrackedOperation(opGen: Long, block: suspend CoroutineScope.() -> Unit): Boolean {
@@ -223,20 +400,51 @@ object WirelessPairingCoordinator {
         }
     }
 
+    private fun updateStateIfCurrent(opGen: Long, newState: WirelessPairingState): Boolean {
+        return synchronized(opLock) {
+            if (operationGen.get() != opGen) {
+                false
+            } else {
+                _state.value = newState
+                true
+            }
+        }
+    }
+
+    private fun resetBusyStateIfCurrent(appCtx: Context, opGen: Long) {
+        val cleared = synchronized(opLock) {
+            if (operationGen.get() == opGen &&
+                (_state.value is WirelessPairingState.LaunchingDaemon ||
+                    _state.value is WirelessPairingState.PairingInProgress)
+            ) {
+                _state.value = WirelessPairingState.Idle
+                true
+            } else {
+                false
+            }
+        }
+        if (cleared) {
+            cancelOngoingNotification(appCtx)
+        }
+    }
+
     private fun cancelOngoingNotification(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { nm.cancel(NOTIFICATION_ID) }
     }
 
-    fun stopDiscovery() {
+    private fun stopDiscoveryLocked() {
         discoveryGen.incrementAndGet()
         discoveryTimeoutJob?.cancel()
         discoveryTimeoutJob = null
-        val nsd = nsdManager
-        val listener = discoveryListener
-        discoveryListener = null
-        if (nsd != null && listener != null) {
-            runCatching { nsd.stopServiceDiscovery(listener) }
+        val prev = activeDiscovery
+        activeDiscovery = null
+        prev?.requestStop()
+    }
+
+    fun stopDiscovery() {
+        synchronized(opLock) {
+            stopDiscoveryLocked()
         }
     }
 
@@ -253,8 +461,9 @@ object WirelessPairingCoordinator {
 
         val launched = launchTrackedOperation(opGen) {
             try {
-                if (operationGen.get() != opGen) return@launchTrackedOperation
-                _state.value = WirelessPairingState.PairingInProgress
+                if (!updateStateIfCurrent(opGen, WirelessPairingState.PairingInProgress)) {
+                    return@launchTrackedOperation
+                }
                 showProgressNotification(appCtx, appCtx.getString(R.string.notif_pairing_progress, host, port))
 
                 val manager = DeskPadAdbManager.getInstance(appCtx)
@@ -262,18 +471,20 @@ object WirelessPairingCoordinator {
                 if (operationGen.get() != opGen) return@launchTrackedOperation
                 if (pairResult.isFailure) {
                     val err = pairResult.exceptionOrNull()?.message ?: appCtx.getString(R.string.notif_pair_failed_title)
-                    _state.value = WirelessPairingState.Error(err)
-                    showResultNotification(appCtx, appCtx.getString(R.string.notif_pair_failed_title), err)
+                    if (updateStateIfCurrent(opGen, WirelessPairingState.Error(err))) {
+                        showResultNotification(appCtx, appCtx.getString(R.string.notif_pair_failed_title), err)
+                    }
                     return@launchTrackedOperation
                 }
 
                 // Give adbd a short moment after fresh pairing to advertise _adb-tls-connect._tcp
                 delay(400L)
                 if (operationGen.get() != opGen) return@launchTrackedOperation
-                launchDaemonInternal(appCtx, manager, opGen)
+                launchDaemonInternal(appCtx, manager, opGen, knownLocalEndpoint = null)
             } catch (e: CancellationException) {
                 throw e
             } finally {
+                resetBusyStateIfCurrent(appCtx, opGen)
                 onFinished?.invoke()
             }
         }
@@ -301,8 +512,9 @@ object WirelessPairingCoordinator {
         val opGen = beginNewOperation()
         launchTrackedOperation(opGen) {
             try {
-                if (operationGen.get() != opGen) return@launchTrackedOperation
-                _state.value = WirelessPairingState.LaunchingDaemon
+                if (!updateStateIfCurrent(opGen, WirelessPairingState.LaunchingDaemon)) {
+                    return@launchTrackedOperation
+                }
                 showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
                 val manager = DeskPadAdbManager.getInstance(appCtx)
@@ -315,8 +527,8 @@ object WirelessPairingCoordinator {
 
                 val err = quickResult.exceptionOrNull()
                 if (err is DeskPadAdbManager.AdbNotReachableException) {
-                    beginAutoStartDiscovery(appCtx, opGen)
-                    if (onNeedDeveloperSettings != null && operationGen.get() == opGen) {
+                    val discoveryStarted = beginAutoStartDiscovery(appCtx, opGen)
+                    if (discoveryStarted && onNeedDeveloperSettings != null && operationGen.get() == opGen) {
                         withContext(Dispatchers.Main) {
                             if (operationGen.get() == opGen) {
                                 onNeedDeveloperSettings()
@@ -325,32 +537,30 @@ object WirelessPairingCoordinator {
                     }
                 } else {
                     val msg = err?.message ?: appCtx.getString(R.string.notif_launch_failed_title)
-                    _state.value = WirelessPairingState.Error(msg)
-                    showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), msg)
+                    if (updateStateIfCurrent(opGen, WirelessPairingState.Error(msg))) {
+                        showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), msg)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
+            } finally {
+                resetBusyStateIfCurrent(appCtx, opGen)
             }
         }
     }
 
-    private fun beginAutoStartDiscovery(appCtx: Context, opGen: Long) {
-        if (operationGen.get() != opGen) return
-        stopDiscovery()
-        val discGen = discoveryGen.incrementAndGet()
-        _state.value = WirelessPairingState.WaitingForWirelessDebugging
-        showAutoStartWaitingNotification(appCtx)
-
+    private fun beginAutoStartDiscovery(appCtx: Context, opGen: Long): Boolean {
         val nsd = appCtx.getSystemService(NsdManager::class.java) ?: run {
-            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
-            return
+            updateStateIfCurrent(opGen, WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed)))
+            return false
         }
-        nsdManager = nsd
 
         val triggered = AtomicBoolean(false)
         val queueLock = Any()
         val pendingQueue = ArrayDeque<NsdServiceInfo>()
         var resolvingInFlight = false
+        var discGen = 0L
+        var managed: ManagedDiscovery? = null
 
         fun drainNext() {
             if (triggered.get() || discoveryGen.get() != discGen || operationGen.get() != opGen) return
@@ -374,25 +584,40 @@ object WirelessPairingCoordinator {
                     val host = serviceInfo.host?.hostAddress
                     val port = serviceInfo.port
                     val localIps = collectLocalIpAddresses()
-                    val isLocal = port > 0 &&
-                        isLocalDeviceAddress(host, localIps) &&
-                        isLocalPortBound(port)
+                    val isLocal = isLocalDeviceAddress(host, localIps) && isLocalPortBound(port)
                     if (!isLocal) {
                         Log.d(TAG, "Auto-start ignoring non-local connect service: $host:$port")
                         drainNext()
                         return
                     }
                     if (triggered.compareAndSet(false, true)) {
-                        Log.i(TAG, "Auto-start detected local Wireless Debugging at $host:$port")
-                        stopDiscovery()
-                        launchTrackedOperation(opGen) {
-                            try {
-                                delay(350L)
-                                if (operationGen.get() != opGen) return@launchTrackedOperation
-                                val manager = DeskPadAdbManager.getInstance(appCtx)
-                                launchDaemonInternal(appCtx, manager, opGen)
-                            } catch (e: CancellationException) {
-                                throw e
+                        val resolvedHost = resolvePairingConnectHost(host)
+                        Log.i(TAG, "Auto-start detected local Wireless Debugging at $resolvedHost:$port (raw=$host)")
+                        val shouldLaunch = synchronized(opLock) {
+                            if (discoveryGen.get() != discGen || operationGen.get() != opGen) {
+                                false
+                            } else {
+                                stopDiscoveryLocked()
+                                true
+                            }
+                        }
+                        if (shouldLaunch) {
+                            launchTrackedOperation(opGen) {
+                                try {
+                                    delay(350L)
+                                    if (operationGen.get() != opGen) return@launchTrackedOperation
+                                    val manager = DeskPadAdbManager.getInstance(appCtx)
+                                    launchDaemonInternal(
+                                        appCtx = appCtx,
+                                        manager = manager,
+                                        opGen = opGen,
+                                        knownLocalEndpoint = resolvedHost to port,
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } finally {
+                                    resetBusyStateIfCurrent(appCtx, opGen)
+                                }
                             }
                         }
                     }
@@ -403,6 +628,7 @@ object WirelessPairingCoordinator {
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {
                 Log.i(TAG, "Auto-start mDNS discovery started for $regType")
+                managed?.markStarted()
             }
 
             override fun onServiceFound(service: NsdServiceInfo) {
@@ -416,56 +642,94 @@ object WirelessPairingCoordinator {
             override fun onDiscoveryStopped(serviceType: String) = Unit
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                if (discoveryGen.get() != discGen || operationGen.get() != opGen) return
-                Log.e(TAG, "Auto-start discovery failed: $errorCode")
-                cancelOngoingNotification(appCtx)
-                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+                val shouldUpdate = synchronized(opLock) {
+                    if (discoveryGen.get() != discGen || operationGen.get() != opGen) {
+                        false
+                    } else {
+                        stopDiscoveryLocked()
+                        _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+                        true
+                    }
+                }
+                if (shouldUpdate) {
+                    Log.e(TAG, "Auto-start discovery failed: $errorCode")
+                    cancelOngoingNotification(appCtx)
+                }
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
         }
 
-        discoveryListener = listener
-        try {
-            nsd.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, listener)
-            discoveryTimeoutJob = scope.launch {
-                delay(DISCOVERY_TIMEOUT_MS)
-                if (operationGen.get() == opGen &&
-                    _state.value is WirelessPairingState.WaitingForWirelessDebugging
-                ) {
-                    stopDiscovery()
-                    cancelOngoingNotification(appCtx)
-                    _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+        val createdManaged = ManagedDiscovery(nsd, listener)
+        managed = createdManaged
+
+        val startedOk = synchronized(opLock) {
+            if (operationGen.get() != opGen) return false
+            stopDiscoveryLocked()
+            discGen = discoveryGen.incrementAndGet()
+            _state.value = WirelessPairingState.WaitingForWirelessDebugging
+            activeDiscovery = createdManaged
+            try {
+                nsd.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, listener)
+                val capturedDiscGen = discGen
+                discoveryTimeoutJob = scope.launch {
+                    delay(DISCOVERY_TIMEOUT_MS)
+                    val timedOut = synchronized(opLock) {
+                        if (operationGen.get() == opGen &&
+                            discoveryGen.get() == capturedDiscGen &&
+                            _state.value is WirelessPairingState.WaitingForWirelessDebugging
+                        ) {
+                            stopDiscoveryLocked()
+                            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_adb_connect_failed))
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (timedOut) {
+                        cancelOngoingNotification(appCtx)
+                    }
                 }
+                true
+            } catch (e: Throwable) {
+                stopDiscoveryLocked()
+                _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
+                false
             }
-        } catch (e: Throwable) {
-            cancelOngoingNotification(appCtx)
-            _state.value = WirelessPairingState.Error(appCtx.getString(R.string.err_mdns_exception, e.message ?: ""))
         }
+        if (startedOk) {
+            showAutoStartWaitingNotification(appCtx)
+        } else {
+            cancelOngoingNotification(appCtx)
+        }
+        return startedOk
     }
 
     private suspend fun launchDaemonInternal(
         appCtx: Context,
         manager: DeskPadAdbManager,
         opGen: Long,
+        knownLocalEndpoint: Pair<String, Int>? = null,
     ) {
-        if (operationGen.get() != opGen) return
-        _state.value = WirelessPairingState.LaunchingDaemon
+        if (!updateStateIfCurrent(opGen, WirelessPairingState.LaunchingDaemon)) return
         showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
-        val startResult = manager.startDaemonWithInfo(connectTimeoutMs = 6_000L)
+        val startResult = manager.startDaemonWithInfo(
+            connectTimeoutMs = 6_000L,
+            knownLocalEndpoint = knownLocalEndpoint,
+        )
         if (operationGen.get() != opGen) return
         if (startResult.isSuccess) {
             handleDaemonStarted(appCtx, startResult.getOrNull()?.usbDebuggingEnabled, opGen)
         } else {
             val err = startResult.exceptionOrNull()?.message ?: appCtx.getString(R.string.notif_launch_failed_title)
-            _state.value = WirelessPairingState.Error(err)
-            showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), err)
+            if (updateStateIfCurrent(opGen, WirelessPairingState.Error(err))) {
+                showResultNotification(appCtx, appCtx.getString(R.string.notif_launch_failed_title), err)
+            }
         }
     }
 
     private fun handleDaemonStarted(appCtx: Context, launchUsbEnabled: Boolean?, opGen: Long) {
-        if (operationGen.get() != opGen) return
         val usbEnabled = launchUsbEnabled ?: DeskPadAdbManager.isUsbDebuggingEnabled(appCtx)
         val msg = if (usbEnabled == false) {
             appCtx.getString(R.string.notif_success_enable_usb_text)
@@ -477,7 +741,7 @@ object WirelessPairingCoordinator {
         } else {
             appCtx.getString(R.string.notif_success_title)
         }
-        _state.value = WirelessPairingState.Success(msg)
+        if (!updateStateIfCurrent(opGen, WirelessPairingState.Success(msg))) return
         showResultNotification(appCtx, title, msg)
         onDaemonStartedCallback?.invoke()
     }
@@ -499,6 +763,7 @@ object WirelessPairingCoordinator {
     }
 
     private fun isLocalPortBound(port: Int): Boolean {
+        if (port !in 1024..65535) return false
         return try {
             ServerSocket().use { s ->
                 s.bind(InetSocketAddress("127.0.0.1", port), 1)

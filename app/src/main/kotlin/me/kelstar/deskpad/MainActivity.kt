@@ -128,10 +128,10 @@ class MainActivity : ComponentActivity() {
 
             // Keep DeskPad in sticky immersive fullscreen whenever the phone keyboard bar is closed
             // so accidental swipes near top/bottom edges never pull down the shade or swipe home.
-            // Keep MainActivity non-focusable while an external display is connected and phone
-            // keyboard input is closed, so touching the touchpad or Air Mouse trigger never steals
-            // window/IME focus from apps running on the external display.
-            val keepNonFocusable = uiState.externalDisplay != null && !uiState.isRemoteKeyboardOpen
+            // Keep MainActivity non-focusable ONLY while actually bound to an external display and
+            // phone keyboard input is closed, so touching the touchpad or Air Mouse trigger never
+            // steals window/IME focus from apps running on the external display.
+            val keepNonFocusable = uiState.boundToExternalDisplay && !uiState.isRemoteKeyboardOpen
             LaunchedEffect(keepNonFocusable, uiState.isRemoteKeyboardOpen, uiState.controlMode, uiState.isLandscapeRequested) {
                 if (!uiState.isRemoteKeyboardOpen) {
                     applyImmersiveFullscreen(enabled = true)
@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
                     gyroPreviewFlow = viewModel.gyroPreview,
                     onSelectMode = viewModel::setControlMode,
                     onTouchpadFrame = viewModel::onTouchpadFrame,
+                    onTouchpadCancel = viewModel::onTouchpadCancel,
                     onAirTriggerClick = viewModel::onAirTriggerClick,
                     onAirTriggerHeld = viewModel::setAirTriggerHeld,
                     onAirRightClick = viewModel::onAirRightClick,
