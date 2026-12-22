@@ -12,9 +12,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /**
@@ -63,8 +65,9 @@ object UhidDaemonMain {
     @Volatile
     private var daemonRunning: Boolean = true
 
-    @Volatile
-    private var activeClientSocket: Socket? = null
+    private val activeClientSocket = AtomicReference<Socket?>(null)
+    private val scaleTaskLock = Any()
+    private var pendingScaleTask: ScheduledFuture<*>? = null
 
     private val clientSeq = AtomicInteger(0)
     private val lastWakePingMs = AtomicLong(0L)
@@ -104,6 +107,7 @@ object UhidDaemonMain {
                     if (isBoundToExternalDisplay) {
                         synchronized(mouseLock) {
                             if (isBoundToExternalDisplay && DisplayBindingHelper.findExternalDisplay() == null) {
+                                cancelPendingScaleRefresh()
                                 mouse.close()
                                 DisplayBindingHelper.unbindVirtualMouse()
                                 isBoundToExternalDisplay = false
@@ -148,8 +152,7 @@ object UhidDaemonMain {
                 client.tcpNoDelay = true
                 // Immediately close any stale previous client socket so reconnects never block
                 // waiting in the TCP accept backlog (e.g. after app resume or auto-launch).
-                val previous = activeClientSocket
-                activeClientSocket = client
+                val previous = activeClientSocket.getAndSet(client)
                 if (previous != null && previous !== client) {
                     try {
                         previous.close()
@@ -177,10 +180,10 @@ object UhidDaemonMain {
             }
         } finally {
             try {
-                activeClientSocket?.close()
+                activeClientSocket.getAndSet(null)?.close()
             } catch (_: Throwable) {
             }
-            activeClientSocket = null
+            cancelPendingScaleRefresh()
             try {
                 serverSocket.close()
             } catch (_: Throwable) {
@@ -269,17 +272,39 @@ object UhidDaemonMain {
             return false
         }
 
-        schedulePostOpenScaleRefresh(targetDisplayId = result.displayId)
+        schedulePostOpenScaleRefresh(mouse, targetDisplayId = result.displayId)
         println("[DeskPadDaemon] Display binding: ${result.detail}, opened /dev/uhid at scale=$currentPointerScale")
         System.out.flush()
         return true
     }
 
-    private fun schedulePostOpenScaleRefresh(targetDisplayId: Int?) {
+    private fun cancelPendingScaleRefresh() {
+        synchronized(scaleTaskLock) {
+            pendingScaleTask?.cancel(false)
+            pendingScaleTask = null
+        }
+    }
+
+    private fun scheduleDebouncedScaleRefresh(mouse: UhidVirtualMouse) {
+        synchronized(scaleTaskLock) {
+            pendingScaleTask?.cancel(false)
+            pendingScaleTask = bgExecutor.schedule({
+                synchronized(mouseLock) {
+                    if (isBoundToExternalDisplay && mouse.isOpen) {
+                        DisplayBindingHelper.forceRefreshPointerScale(currentPointerScale)
+                    }
+                }
+            }, SCALE_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun schedulePostOpenScaleRefresh(mouse: UhidVirtualMouse, targetDisplayId: Int?) {
         if (targetDisplayId == null) return
         bgExecutor.schedule({
-            if (isBoundToExternalDisplay && boundExternalDisplayId == targetDisplayId) {
-                DisplayBindingHelper.forceRefreshPointerScale(currentPointerScale)
+            synchronized(mouseLock) {
+                if (isBoundToExternalDisplay && boundExternalDisplayId == targetDisplayId && mouse.isOpen) {
+                    DisplayBindingHelper.forceRefreshPointerScale(currentPointerScale)
+                }
             }
         }, 500L, TimeUnit.MILLISECONDS)
 
@@ -302,7 +327,15 @@ object UhidDaemonMain {
             Thread.sleep(60L)
         } catch (_: InterruptedException) {
         }
-        mouse.open()
+        val reopened = mouse.open()
+        uhidAccessible = reopened
+        if (!reopened) {
+            System.err.println("[DeskPadDaemon] ERROR: Failed to reopen /dev/uhid during recenter; clearing binding")
+            cancelPendingScaleRefresh()
+            DisplayBindingHelper.unbindVirtualMouse()
+            isBoundToExternalDisplay = false
+            boundExternalDisplayId = null
+        }
     }
 
     private fun maybeKeepExternalDisplayAwake() {
@@ -359,6 +392,7 @@ object UhidDaemonMain {
                         }
                         UhidProtocol.CMD_UNBIND_DISPLAY -> {
                             synchronized(mouseLock) {
+                                cancelPendingScaleRefresh()
                                 mouse.close()
                                 DisplayBindingHelper.unbindVirtualMouse()
                                 isBoundToExternalDisplay = false
@@ -374,11 +408,9 @@ object UhidDaemonMain {
                             val changed = kotlin.math.abs(scale - currentPointerScale) >= 0.01f
                             currentPointerScale = scale
                             if (isBoundToExternalDisplay && changed) {
-                                bgExecutor.execute {
-                                    DisplayBindingHelper.forceRefreshPointerScale(scale)
-                                }
+                                scheduleDebouncedScaleRefresh(mouse)
                             }
-                            println("[DeskPadDaemon] Set system pointer_scale=$scale (applied=${isBoundToExternalDisplay && changed})")
+                            println("[DeskPadDaemon] Set system pointer_scale=$scale (scheduled=${isBoundToExternalDisplay && changed})")
                             System.out.flush()
                         }
                         UhidProtocol.CMD_KEY_ACTION -> {
@@ -436,12 +468,12 @@ object UhidDaemonMain {
             }
             true
         } catch (_: EOFException) {
-            if (activeClientSocket === client && mouse.isOpen) {
+            if (activeClientSocket.get() === client && mouse.isOpen) {
                 mouse.sendReport(0, 0, 0, 0, 0)
             }
             true
         } catch (e: Throwable) {
-            val replaced = activeClientSocket !== client
+            val replaced = activeClientSocket.get() !== client
             if (!replaced) {
                 System.err.println("[DeskPadDaemon] Client error: ${e.javaClass.simpleName}: ${e.message}")
                 System.err.flush()
@@ -451,11 +483,10 @@ object UhidDaemonMain {
             }
             true
         } finally {
-            if (activeClientSocket === client) {
-                activeClientSocket = null
-            }
+            activeClientSocket.compareAndSet(client, null)
         }
     }
 
     private const val WAKE_KEEPALIVE_INTERVAL_MS = 20_000L
+    private const val SCALE_DEBOUNCE_MS = 120L
 }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Link
@@ -99,6 +102,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -1140,15 +1144,18 @@ private fun AirMouseSurface(
                             if (down.type != PointerType.Touch) return@awaitEachGesture
                             down.consume()
                             onClutchChanged(true)
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val touchChanges = event.changes.filter { it.type == PointerType.Touch }
-                                if (touchChanges.isEmpty()) continue
-                                touchChanges.forEach { it.consume() }
-                                if (touchChanges.none { it.pressed }) {
-                                    onClutchChanged(false)
-                                    break
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val touchChanges = event.changes.filter { it.type == PointerType.Touch }
+                                    if (touchChanges.isEmpty()) continue
+                                    touchChanges.forEach { it.consume() }
+                                    if (touchChanges.none { it.pressed }) {
+                                        break
+                                    }
                                 }
+                            } finally {
+                                onClutchChanged(false)
                             }
                         }
                     },
@@ -1360,14 +1367,26 @@ private fun OledDimSurface(
         }
 
         // Compact dim "← Back" pill placed in TopStart by default.
-        // Automatically moves to TopEnd if Android's DisplayCutout reports a camera/notch
-        // obstructing the top-left corner or left edge (e.g. left punch-hole or landscape rotated left).
+        // Reactively moves to TopEnd whenever WindowInsets.displayCutout reports a camera/notch
+        // obstructing the top-left corner or left edge (including 180° landscape flips).
         val view = LocalView.current
         val density = LocalDensity.current
-        val configuration = LocalConfiguration.current
-        val topLeftBlockedByCutout = remember(configuration.orientation, view.width, view.height) {
+        val layoutDirection = LocalLayoutDirection.current
+        val displayCutoutInsets = WindowInsets.displayCutout
+        val cutoutLeftPx = displayCutoutInsets.getLeft(density, layoutDirection)
+        val cutoutTopPx = displayCutoutInsets.getTop(density)
+        val cutoutRightPx = displayCutoutInsets.getRight(density, layoutDirection)
+        val displayRotation = view.display?.rotation ?: 0
+        val topLeftBlockedByCutout = remember(
+            cutoutLeftPx,
+            cutoutTopPx,
+            cutoutRightPx,
+            displayRotation,
+            view.width,
+            view.height,
+        ) {
+            if (cutoutLeftPx > 0) return@remember true
             val cutout = view.rootWindowInsets?.displayCutout ?: return@remember false
-            if (cutout.safeInsetLeft > 0) return@remember true
             val zoneW = with(density) { 150.dp.toPx() }.toInt()
             val zoneH = with(density) { 88.dp.toPx() }.toInt()
             val topLeftZone = android.graphics.Rect(0, 0, zoneW, zoneH)
@@ -1400,7 +1419,8 @@ private fun OledDimSurface(
         Surface(
             modifier = Modifier
                 .align(if (topLeftBlockedByCutout) Alignment.TopEnd else Alignment.TopStart)
-                .padding(top = 20.dp, start = 18.dp, end = 18.dp)
+                .displayCutoutPadding()
+                .padding(top = 12.dp, start = 14.dp, end = 14.dp)
                 .offset(x = shiftX, y = shiftY)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(onClick = onExitDim),
@@ -1467,6 +1487,9 @@ private fun ConnectionSetupSheet(
     var manualCode by remember { mutableStateOf("") }
 
     val isDaemonReady = state.driverState is DriverState.Ready
+    val isAdbBusy = state.driverState is DriverState.Connecting ||
+        state.wirelessPairingState is WirelessPairingState.PairingInProgress ||
+        state.wirelessPairingState is WirelessPairingState.LaunchingDaemon
 
     Column(
         modifier = Modifier
@@ -1535,6 +1558,7 @@ private fun ConnectionSetupSheet(
                     status = when {
                         usbOn -> ChecklistStatus.DONE
                         usbOff -> ChecklistStatus.WARN
+                        isDaemonReady -> ChecklistStatus.INFO
                         else -> ChecklistStatus.PENDING
                     },
                     stepNumber = "1",
@@ -1551,9 +1575,9 @@ private fun ConnectionSetupSheet(
                     },
                     status = if (paired) ChecklistStatus.DONE else ChecklistStatus.PENDING,
                     stepNumber = "2",
-                    onClick = if (!paired) onStartNotificationPairing else null,
-                    trailingActionLabel = if (paired) stringResource(R.string.checklist_pair_redo) else null,
-                    onTrailingAction = if (paired) onStartNotificationPairing else null,
+                    onClick = if (!paired && !isAdbBusy) onStartNotificationPairing else null,
+                    trailingActionLabel = if (paired && !isAdbBusy) stringResource(R.string.checklist_pair_redo) else null,
+                    onTrailingAction = if (paired && !isAdbBusy) onStartNotificationPairing else null,
                 )
 
                 val waitingWireless = state.wirelessPairingState is WirelessPairingState.WaitingForWirelessDebugging
@@ -1561,16 +1585,19 @@ private fun ConnectionSetupSheet(
                     title = stringResource(R.string.checklist_driver_title),
                     subtitle = when {
                         isDaemonReady -> stringResource(R.string.checklist_driver_active)
+                        isAdbBusy -> stringResource(R.string.checklist_driver_starting)
                         waitingWireless -> stringResource(R.string.checklist_driver_waiting)
+                        !paired -> stringResource(R.string.checklist_driver_needs_pair)
                         else -> stringResource(R.string.checklist_driver_stopped)
                     },
                     status = when {
                         isDaemonReady -> ChecklistStatus.DONE
-                        waitingWireless -> ChecklistStatus.ACTIVE
+                        isAdbBusy || waitingWireless -> ChecklistStatus.ACTIVE
                         else -> ChecklistStatus.PENDING
                     },
                     stepNumber = "3",
                     onClick = when {
+                        isAdbBusy -> null
                         waitingWireless -> onOpenDeveloperSettings
                         !isDaemonReady && paired -> onStartLocalDaemonViaWirelessAdb
                         else -> null
@@ -1635,6 +1662,7 @@ private fun ConnectionSetupSheet(
                             else -> onStartLocalDaemonViaWirelessAdb()
                         }
                     },
+                    enabled = !isAdbBusy,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
@@ -1660,6 +1688,7 @@ private fun ConnectionSetupSheet(
                 if (!isDaemonReady) {
                     OutlinedButton(
                         onClick = if (primaryIsPair) onStartLocalDaemonViaWirelessAdb else onOpenDeveloperSettings,
+                        enabled = !primaryIsPair || !isAdbBusy,
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
@@ -1716,6 +1745,7 @@ private fun ConnectionSetupSheet(
                     if (state.hasPairedOnce || isDaemonReady) {
                         OutlinedButton(
                             onClick = onStartNotificationPairing,
+                            enabled = !isAdbBusy,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1726,7 +1756,7 @@ private fun ConnectionSetupSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = manualPort,
-                            onValueChange = { manualPort = it.filter { c -> c.isDigit() } },
+                            onValueChange = { manualPort = it.filter { c -> c.isDigit() }.take(5) },
                             label = { Text(stringResource(R.string.setup_field_port), fontSize = 11.sp) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1748,12 +1778,13 @@ private fun ConnectionSetupSheet(
                         ) {
                             Text(stringResource(R.string.setup_btn_dev_options), fontSize = 11.sp)
                         }
+                        val validManualPort = manualPort.toIntOrNull()?.takeIf { it in 1..65535 }
                         Button(
                             onClick = {
-                                val p = manualPort.toIntOrNull() ?: return@Button
+                                val p = validManualPort ?: return@Button
                                 onPairManuallyAndStart(manualHost, p, manualCode)
                             },
-                            enabled = manualPort.isNotBlank() && manualCode.length == 6,
+                            enabled = validManualPort != null && manualCode.length == 6 && !isAdbBusy,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(stringResource(R.string.setup_btn_pair_start), fontSize = 11.sp)
@@ -1825,7 +1856,7 @@ private fun ConnectionSetupSheet(
     }
 }
 
-private enum class ChecklistStatus { DONE, WARN, ACTIVE, PENDING }
+private enum class ChecklistStatus { DONE, INFO, WARN, ACTIVE, PENDING }
 
 @Composable
 private fun SetupChecklistRow(
@@ -1839,6 +1870,7 @@ private fun SetupChecklistRow(
 ) {
     val borderColor = when (status) {
         ChecklistStatus.DONE -> EmeraldOk.copy(alpha = 0.25f)
+        ChecklistStatus.INFO -> SurfaceOutline
         ChecklistStatus.WARN -> AmberWarn.copy(alpha = 0.55f)
         ChecklistStatus.ACTIVE -> CyanAccent.copy(alpha = 0.5f)
         ChecklistStatus.PENDING -> SurfaceOutline
@@ -1868,6 +1900,12 @@ private fun SetupChecklistRow(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
                     tint = EmeraldOk,
+                    modifier = Modifier.size(20.dp),
+                )
+                ChecklistStatus.INFO -> Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = TextSecondary,
                     modifier = Modifier.size(20.dp),
                 )
                 ChecklistStatus.WARN -> Icon(
@@ -1958,7 +1996,7 @@ private fun BackendCard(
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text(
-                        text = if (isActive) stringResource(R.string.setup_badge_active) else badge,
+                        text = badge,
                         color = badgeColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,

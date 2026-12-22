@@ -56,6 +56,7 @@ class AirMouseSensorController(
     }
 
     fun stop() {
+        engine.isClutched = false
         if (!isRunning) return
         sensorManager.unregisterListener(this)
         isRunning = false

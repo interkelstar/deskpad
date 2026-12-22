@@ -105,7 +105,9 @@
     <string name="checklist_pair_redo">Re-pair</string>
     <string name="checklist_driver_title">System cursor driver</string>
     <string name="checklist_driver_active">Active and ready</string>
+    <string name="checklist_driver_starting">Starting driver…</string>
     <string name="checklist_driver_waiting">Waiting for Wireless Debugging toggle…</string>
+    <string name="checklist_driver_needs_pair">Complete one-time pairing above first</string>
     <string name="checklist_driver_stopped">Stopped — tap Start (auto-starts when Wireless Debugging turns ON)</string>
 
     <!-- Notifications & Toasts -->

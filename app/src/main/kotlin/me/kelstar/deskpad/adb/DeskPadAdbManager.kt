@@ -9,9 +9,20 @@ import me.kelstar.deskpad.R
 import me.kelstar.deskpad.pointer.WirelessAdbDaemonLauncher
 import me.kelstar.deskpad.uhid.UhidProtocol
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbAuthenticationFailedException
 import io.github.muntashirakon.adb.AdbPairingRequiredException
+import io.github.muntashirakon.adb.AdbStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -31,6 +42,7 @@ import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
 /**
@@ -49,6 +61,7 @@ class DeskPadAdbManager private constructor(
         init {
             setApi(Build.VERSION.SDK_INT)
             setTimeout(6, TimeUnit.SECONDS)
+            setThrowOnUnauthorised(true)
         }
 
         override fun getPrivateKey(): PrivateKey = privKey
@@ -56,7 +69,15 @@ class DeskPadAdbManager private constructor(
         override fun getDeviceName(): String = "DeskPad"
     }
 
+    private sealed interface TlsConnectOutcome {
+        data object Connected : TlsConnectOutcome
+        data class AuthRevoked(val cause: Throwable) : TlsConnectOutcome
+        data class PossibleAuthRevoked(val cause: Throwable) : TlsConnectOutcome
+        data class NotReachable(val reason: String) : TlsConnectOutcome
+    }
+
     private val connection: InternalConnectionManager
+    private val adbMutex = Mutex()
 
     override val isSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
@@ -66,35 +87,48 @@ class DeskPadAdbManager private constructor(
     }
 
     val hasPairedOnce: Boolean
-        get() = File(appContext.filesDir, PAIRED_MARKER_FILE).exists()
+        get() = hasPairedOnce(appContext)
 
     override suspend fun pair(host: String, port: Int, pairingCode: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            try {
-                val cleanHost = host.trim().ifEmpty { "127.0.0.1" }
-                val cleanCode = pairingCode.filter { it.isDigit() }
-                if (port !in 1..65535) {
-                    return@withContext Result.failure(
-                        IllegalArgumentException(appContext.getString(R.string.err_invalid_port, port))
-                    )
+            adbMutex.withLock {
+                try {
+                    val cleanHost = host.trim().ifEmpty { "127.0.0.1" }
+                    val cleanCode = pairingCode.filter { it.isDigit() }
+                    if (port !in 1..65535) {
+                        return@withLock Result.failure(
+                            IllegalArgumentException(appContext.getString(R.string.err_invalid_port, port))
+                        )
+                    }
+                    if (cleanCode.length != 6) {
+                        return@withLock Result.failure(
+                            IllegalArgumentException(appContext.getString(R.string.err_invalid_code))
+                        )
+                    }
+
+                    // Pre-check TCP reachability with a bounded timeout so wrong/firewalled ports
+                    // never hang for ~127s inside libadb's unbounded Socket(host, port) constructor.
+                    Socket().use { probe ->
+                        probe.connect(InetSocketAddress(cleanHost, port), PAIR_TCP_PROBE_TIMEOUT_MS)
+                    }
+
+                    val ok = runInterruptible(Dispatchers.IO) {
+                        connection.pair(cleanHost, port, cleanCode)
+                    }
+                    if (ok) {
+                        Log.i(TAG, "Paired with Wireless Debugging at $cleanHost:$port")
+                        runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).writeText("1") }
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(IllegalStateException(appContext.getString(R.string.err_pair_rejected)))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Wireless ADB pair failed: ${e.message}", e)
+                    val detail = e.message ?: e.javaClass.simpleName
+                    Result.failure(IllegalStateException(appContext.getString(R.string.err_pair_exception, detail), e))
                 }
-                if (cleanCode.length != 6) {
-                    return@withContext Result.failure(
-                        IllegalArgumentException(appContext.getString(R.string.err_invalid_code))
-                    )
-                }
-                val ok = connection.pair(cleanHost, port, cleanCode)
-                if (ok) {
-                    Log.i(TAG, "Paired with Wireless Debugging at $cleanHost:$port")
-                    runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).writeText("1") }
-                    Result.success(Unit)
-                } else {
-                    Result.failure(IllegalStateException(appContext.getString(R.string.err_pair_rejected)))
-                }
-            } catch (e: Throwable) {
-                Log.e(TAG, "Wireless ADB pair failed: ${e.message}", e)
-                val detail = e.message ?: e.javaClass.simpleName
-                Result.failure(IllegalStateException(appContext.getString(R.string.err_pair_exception, detail), e))
             }
         }
 
@@ -112,91 +146,168 @@ class DeskPadAdbManager private constructor(
     suspend fun startDaemonWithInfo(
         connectTimeoutMs: Long = 6_000L,
     ): Result<DaemonLaunchResult> = withContext(Dispatchers.IO) {
-        try {
-            // Ensure no stale half-open connection blocks libadb's isConnected() guard
-            runCatching { connection.disconnect() }
-
-            var authRevoked = false
-            val connected = try {
-                // ALWAYS use TLS 1.3 Wireless Debugging connection (connect(host, port) in
-                // libadb-android opens legacy non-TLS TCP and hangs indefinitely on TLS ports!)
-                connection.connectTls(appContext, connectTimeoutMs)
-            } catch (e: AdbPairingRequiredException) {
-                Log.w(TAG, "Wireless ADB pairing required / revoked: ${e.message}", e)
-                authRevoked = true
-                false
-            } catch (e: SSLException) {
-                Log.w(TAG, "Wireless ADB TLS rejected (unpaired or revoked): ${e.message}", e)
-                authRevoked = true
-                false
-            } catch (e: Throwable) {
-                if (e.cause is SSLException || e.cause is AdbPairingRequiredException) {
-                    Log.w(TAG, "Wireless ADB auth rejected (cause): ${e.message}", e)
-                    authRevoked = true
-                } else {
-                    Log.w(TAG, "ADB TLS connect failed: ${e.message}", e)
-                }
-                false
-            }
-            if (authRevoked) {
-                runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).delete() }
-                return@withContext Result.failure(
-                    AdbAuthRevokedException(appContext.getString(R.string.err_adb_auth_revoked))
-                )
-            }
-            if (!connected) {
-                return@withContext Result.failure(
-                    AdbNotReachableException(appContext.getString(R.string.err_adb_connect_failed))
-                )
-            }
-            runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).writeText("1") }
-
-            val launchCmd = buildLaunchShellCommand()
-            Log.i(TAG, "Launching UhidDaemonMain via local Wireless ADB...")
-            val stream = connection.openStream("shell:$launchCmd")
-            val launchOutput = StringBuilder()
+        adbMutex.withLock {
             try {
-                // In libadb-android, AdbStream throws IOException("Stream closed.") on normal EOF
-                // once the remote shell command finishes — treat EOF/Stream closed as normal completion.
-                val buf = ByteArray(1024)
-                val input = stream.openInputStream()
-                while (true) {
-                    val n = try {
-                        input.read(buf)
-                    } catch (_: IOException) {
-                        -1
+                var outcome = attemptTlsConnect(connectTimeoutMs)
+                if (outcome is TlsConnectOutcome.PossibleAuthRevoked) {
+                    // Distinguish genuine cert rejection from a transient Wireless Debugging toggle-off
+                    // by retrying once briefly after 250ms.
+                    delay(250L)
+                    outcome = attemptTlsConnect(minOf(connectTimeoutMs, 2_500L))
+                }
+
+                when (outcome) {
+                    is TlsConnectOutcome.AuthRevoked,
+                    is TlsConnectOutcome.PossibleAuthRevoked -> {
+                        runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).delete() }
+                        return@withLock Result.failure(
+                            AdbAuthRevokedException(appContext.getString(R.string.err_adb_auth_revoked))
+                        )
                     }
-                    if (n <= 0) break
-                    launchOutput.append(String(buf, 0, n, Charsets.UTF_8))
+                    is TlsConnectOutcome.NotReachable -> {
+                        return@withLock Result.failure(
+                            AdbNotReachableException(appContext.getString(R.string.err_adb_connect_failed))
+                        )
+                    }
+                    TlsConnectOutcome.Connected -> Unit
                 }
-                Log.i(TAG, "ADB shell launch output: ${launchOutput.toString().trim()}")
-            } finally {
-                runCatching { stream.close() }
-                runCatching { connection.disconnect() }
-            }
 
-            val usbEnabledFromShell = parseLaunchUsbDebugging(launchOutput.toString())
+                runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).writeText("1") }
 
-            // Wait up to 4 seconds for UhidDaemonMain to open /dev/uhid and bind 127.0.0.1:41937
-            repeat(16) {
-                delay(250L)
-                if (isDaemonListening()) {
-                    Log.i(
-                        TAG,
-                        "Confirmed UhidDaemonMain is listening on ${UhidProtocol.DAEMON_TCP_HOST}:${UhidProtocol.DAEMON_TCP_PORT} (usbAdb=$usbEnabledFromShell)",
+                val launchCmd = buildLaunchShellCommand()
+                Log.i(TAG, "Launching UhidDaemonMain via local Wireless ADB...")
+                val adbConn = connection.adbConnection
+                val shellDone = AtomicBoolean(false)
+                val shellTimedOut = AtomicBoolean(false)
+                val launchOutput = StringBuilder()
+
+                // libadb's AdbConnection.open() and AdbStream.read() call Object.wait() with no timeout.
+                // Guard with a bounded Dispatchers.IO watchdog whose finally block closes adbConn directly
+                // (without acquiring AbsAdbConnectionManager.mLock) on BOTH timeout and parent cancellation.
+                coroutineScope {
+                    val watchdog = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            delay(SHELL_LAUNCH_TIMEOUT_MS)
+                            if (!shellDone.get()) {
+                                shellTimedOut.set(true)
+                                Log.w(TAG, "ADB shell launch timed out after ${SHELL_LAUNCH_TIMEOUT_MS}ms; closing connection")
+                            }
+                        } finally {
+                            if (!shellDone.get()) {
+                                runCatching { adbConn?.close() }
+                            }
+                        }
+                    }
+                    var stream: AdbStream? = null
+                    try {
+                        stream = connection.openStream("shell:$launchCmd")
+                        // In libadb-android, AdbStream throws IOException("Stream closed.") on normal EOF
+                        // once the remote shell command finishes — treat EOF/Stream closed as normal completion.
+                        val buf = ByteArray(1024)
+                        val input = stream.openInputStream()
+                        while (true) {
+                            val n = try {
+                                input.read(buf)
+                            } catch (_: IOException) {
+                                -1
+                            }
+                            if (n <= 0) break
+                            launchOutput.append(String(buf, 0, n, Charsets.UTF_8))
+                        }
+                        Log.i(TAG, "ADB shell launch output: ${launchOutput.toString().trim()}")
+                    } finally {
+                        shellDone.set(true)
+                        watchdog.cancel()
+                        runCatching { stream?.close() }
+                        runCatching { connection.disconnect() }
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+
+                if (shellTimedOut.get()) {
+                    return@withLock Result.failure(
+                        IllegalStateException(appContext.getString(R.string.err_daemon_port_timeout))
                     )
-                    return@withContext Result.success(DaemonLaunchResult(usbDebuggingEnabled = usbEnabledFromShell))
+                }
+
+                val usbEnabledFromShell = parseLaunchUsbDebugging(launchOutput.toString())
+
+                // Wait up to 4 seconds for UhidDaemonMain to open /dev/uhid and bind 127.0.0.1:41937
+                repeat(16) {
+                    delay(250L)
+                    if (isDaemonListening()) {
+                        Log.i(
+                            TAG,
+                            "Confirmed UhidDaemonMain is listening on ${UhidProtocol.DAEMON_TCP_HOST}:${UhidProtocol.DAEMON_TCP_PORT} (usbAdb=$usbEnabledFromShell)",
+                        )
+                        return@withLock Result.success(DaemonLaunchResult(usbDebuggingEnabled = usbEnabledFromShell))
+                    }
+                }
+
+                Result.failure(
+                    IllegalStateException(appContext.getString(R.string.err_daemon_port_timeout))
+                )
+            } catch (e: CancellationException) {
+                runCatching { connection.disconnect() }
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "startDaemon via Wireless ADB failed: ${e.message}", e)
+                runCatching { connection.disconnect() }
+                val detail = e.message ?: e.javaClass.simpleName
+                Result.failure(IllegalStateException(appContext.getString(R.string.err_daemon_launch_exception, detail), e))
+            }
+        }
+    }
+
+    private suspend fun attemptTlsConnect(connectTimeoutMs: Long): TlsConnectOutcome {
+        // Ensure no stale half-open connection remains before opening a fresh TLS session
+        runCatching { connection.disconnect() }
+        return try {
+            // Use libadb's connectTls() so it resolves only THIS device's local _adb-tls-connect._tcp
+            // endpoint and negotiates TLS 1.3 with our bounded 6s connection timeout.
+            val connected = runInterruptible(Dispatchers.IO) {
+                connection.connectTls(appContext, connectTimeoutMs)
+            }
+            if (connected) {
+                TlsConnectOutcome.Connected
+            } else {
+                // Close timed-out socket/connection thread immediately so libadb doesn't leak it
+                runCatching { connection.disconnect() }
+                TlsConnectOutcome.NotReachable("TLS connect returned false (timeout)")
+            }
+        } catch (e: CancellationException) {
+            runCatching { connection.disconnect() }
+            throw e
+        } catch (e: AdbPairingRequiredException) {
+            Log.w(TAG, "Wireless ADB pairing required / revoked: ${e.message}", e)
+            runCatching { connection.disconnect() }
+            TlsConnectOutcome.AuthRevoked(e)
+        } catch (e: AdbAuthenticationFailedException) {
+            Log.w(TAG, "Wireless ADB authentication failed: ${e.message}", e)
+            runCatching { connection.disconnect() }
+            TlsConnectOutcome.AuthRevoked(e)
+        } catch (e: SSLException) {
+            Log.w(TAG, "Wireless ADB TLS rejected (unpaired or revoked): ${e.message}", e)
+            runCatching { connection.disconnect() }
+            TlsConnectOutcome.AuthRevoked(e)
+        } catch (e: Throwable) {
+            runCatching { connection.disconnect() }
+            when {
+                e.cause is SSLException ||
+                    e.cause is AdbPairingRequiredException ||
+                    e.cause is AdbAuthenticationFailedException -> {
+                    Log.w(TAG, "Wireless ADB auth rejected (cause): ${e.message}", e)
+                    TlsConnectOutcome.AuthRevoked(e)
+                }
+                isLibAdbHandshakeFailure(e) -> {
+                    Log.w(TAG, "Wireless ADB connection aborted during handshake (possible revoked cert): ${e.message}", e)
+                    TlsConnectOutcome.PossibleAuthRevoked(e)
+                }
+                else -> {
+                    Log.w(TAG, "ADB TLS connect failed: ${e.message}", e)
+                    TlsConnectOutcome.NotReachable(e.message ?: e.javaClass.simpleName)
                 }
             }
-
-            Result.failure(
-                IllegalStateException(appContext.getString(R.string.err_daemon_port_timeout))
-            )
-        } catch (e: Throwable) {
-            Log.e(TAG, "startDaemon via Wireless ADB failed: ${e.message}", e)
-            runCatching { connection.disconnect() }
-            val detail = e.message ?: e.javaClass.simpleName
-            Result.failure(IllegalStateException(appContext.getString(R.string.err_daemon_launch_exception, detail), e))
         }
     }
 
@@ -218,8 +329,10 @@ class DeskPadAdbManager private constructor(
         val pkg = BuildConfig.APPLICATION_ID
         // Portable across Pixel, Samsung One UI, Xiaomi HyperOS/MIUI, OnePlus, Motorola:
         // Kill ONLY previously running app_process UhidDaemonMain (never the current sh subshell!),
-        // then start a fully detached session via setsid (with nohup fallback).
-        return "for p in \$( (ps -A -o PID,ARGS 2>/dev/null || ps -ef) | awk '/app_process/ && /UhidDaemonMain/ && !/awk/ {print \$1}'); do kill \$p 2>/dev/null || true; done; " +
+        // wait briefly for port 41937 to release if a previous daemon was killed, then start a fully
+        // detached session via setsid (with nohup fallback).
+        return "KILLED=0; for p in \$( (ps -Aw -o PID,ARGS 2>/dev/null || ps -A -o PID,ARGS 2>/dev/null || ps -ef) | awk '/app_process/ && /UhidDaemonMain/ && !/awk/ {print \$1}'); do kill \$p 2>/dev/null && KILLED=1 || true; done; " +
+            "[ \"\$KILLED\" = \"1\" ] && sleep 0.25; " +
             "APK=\$(pm path $pkg | head -n 1 | cut -d: -f2); " +
             "if command -v setsid >/dev/null 2>&1; then " +
             "(setsid sh -c \"CLASSPATH=\$APK exec app_process / me.kelstar.deskpad.daemon.UhidDaemonMain </dev/null >/data/local/tmp/deskpad_daemon.log 2>&1\" </dev/null >/dev/null 2>&1 &); " +
@@ -272,6 +385,8 @@ class DeskPadAdbManager private constructor(
     companion object {
         private const val TAG = "DeskPadAdb"
         private const val PAIRED_MARKER_FILE = "deskpad_adb_paired"
+        private const val PAIR_TCP_PROBE_TIMEOUT_MS = 3_000
+        private const val SHELL_LAUNCH_TIMEOUT_MS = 8_000L
 
         @Volatile
         private var instance: DeskPadAdbManager? = null
@@ -280,6 +395,24 @@ class DeskPadAdbManager private constructor(
             return instance ?: synchronized(this) {
                 instance ?: DeskPadAdbManager(context.applicationContext).also { instance = it }
             }
+        }
+
+        /**
+         * Fast marker check without instantiating DeskPadAdbManager or generating RSA keys on the UI thread.
+         */
+        fun hasPairedOnce(context: Context): Boolean {
+            return runCatching {
+                File(context.applicationContext.filesDir, PAIRED_MARKER_FILE).exists()
+            }.getOrDefault(false)
+        }
+
+        /**
+         * In libadb-android 3.1.1, AdbConnection.waitForConnection() swallows non-SSLProtocolException
+         * TLS handshake rejections (e.g., SSLHandshakeException / EOFException when adbd rejects an
+         * untrusted client certificate) into a bare IOException("Connection failed") with cause == null.
+         */
+        internal fun isLibAdbHandshakeFailure(e: Throwable): Boolean {
+            return e is IOException && e.cause == null && e.message == "Connection failed"
         }
 
         fun isUsbDebuggingEnabled(context: Context): Boolean? {

@@ -22,9 +22,13 @@ import me.kelstar.deskpad.imu.GlassesImuState
 import me.kelstar.deskpad.input.AirMouseSensorController
 import me.kelstar.deskpad.input.TouchpadGestureEngine
 import me.kelstar.deskpad.settings.SettingsRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -78,9 +82,13 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     private val _gyroPreview = MutableStateFlow(0f to 0f)
     val gyroPreview: StateFlow<Pair<Float, Float>> = _gyroPreview.asStateFlow()
 
+    private val _openDeveloperSettingsEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val openDeveloperSettingsEvent: SharedFlow<String> = _openDeveloperSettingsEvent.asSharedFlow()
+
     private var previewX = 0f
     private var previewY = 0f
     private var lastPreviewEmitMs = 0L
+    private var pointerScaleSendJob: Job? = null
 
     @Volatile
     private var appUsbDebuggingEnabled: Boolean? = null
@@ -150,9 +158,21 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
             settingsRepo.settings.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
                 if (settings.cursorScale != lastCursorScale) {
+                    val isFirst = lastCursorScale == null
                     lastCursorScale = settings.cursorScale
                     if (_uiState.value.driverState is DriverState.Ready) {
-                        localDaemonDriver.setSystemPointerScale(settings.cursorScale)
+                        val targetScale = settings.cursorScale
+                        pointerScaleSendJob?.cancel()
+                        if (isFirst) {
+                            localDaemonDriver.setSystemPointerScale(targetScale)
+                        } else {
+                            pointerScaleSendJob = viewModelScope.launch {
+                                delay(80L)
+                                if (_uiState.value.driverState is DriverState.Ready) {
+                                    localDaemonDriver.setSystemPointerScale(targetScale)
+                                }
+                            }
+                        }
                     }
                 }
                 if (settings.airMouseGlassesCompensation != lastGlassesComp) {
@@ -200,9 +220,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             WirelessPairingCoordinator.state.collect { pairingState ->
-                val pairedOnDisk = runCatching {
-                    DeskPadAdbManager.getInstance(getApplication()).hasPairedOnce
-                }.getOrDefault(false)
+                val pairedOnDisk = DeskPadAdbManager.hasPairedOnce(getApplication())
                 _uiState.update {
                     it.copy(
                         wirelessPairingState = pairingState,
@@ -221,7 +239,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         displayMonitor.refresh()
         glassesImuController.refreshDevices(autoRequestPermission = false)
         val conflicts = AccessibilityConflictChecker.findConflictingServices(app)
-        val pairedOnce = runCatching { DeskPadAdbManager.getInstance(app).hasPairedOnce }.getOrDefault(false)
+        val pairedOnce = DeskPadAdbManager.hasPairedOnce(app)
         appUsbDebuggingEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(app)
         val effectiveUsbDebugging = localDaemonDriver.usbDebuggingEnabled.value ?: appUsbDebuggingEnabled
         _uiState.update {
@@ -254,7 +272,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         WirelessPairingCoordinator.pairAndStartDaemon(getApplication(), host, port, code)
     }
 
-    fun startLocalDaemonViaWirelessAdb(onNeedDeveloperSettings: (() -> Unit)? = null) {
+    fun startLocalDaemonViaWirelessAdb() {
         viewModelScope.launch {
             // 1. First try connecting directly to an already-running local UHID daemon (100% offline,
             // zero Wi-Fi needed — e.g. in a car or airplane!).
@@ -266,10 +284,12 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             // 2. Otherwise try Wireless Debugging immediately; if it's currently OFF, listen for
-            // _adb-tls-connect._tcp via mDNS and open Developer Options for 1-toggle auto-start!
+            // _adb-tls-connect._tcp via mDNS and emit a lifecycle-safe event to open Developer Options.
             WirelessPairingCoordinator.startDaemonOrWaitForWirelessDebugging(
                 getApplication(),
-                onNeedDeveloperSettings = onNeedDeveloperSettings,
+                onNeedDeveloperSettings = {
+                    _openDeveloperSettingsEvent.tryEmit("toggle_adb_wireless")
+                },
             )
         }
     }
@@ -312,6 +332,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleLandscapeMode() {
         if (_uiState.value.controlMode != ControlMode.TOUCHPAD) return
+        touchpadEngine.reset()
         _uiState.update { it.copy(isLandscapeRequested = !it.isLandscapeRequested) }
         performHapticTick()
     }
@@ -393,6 +414,9 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setOledDimmed(dimmed: Boolean) {
+        touchpadEngine.reset()
+        setAirTriggerHeld(false)
+        setClutched(false)
         _uiState.update {
             it.copy(
                 isOledDimmed = dimmed,
@@ -489,6 +513,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
 
     private fun clearHeldButtons() {
         touchpadEngine.reset()
+        airMouseController.setClutched(false)
         if (_uiState.value.isAirTriggerHeld) {
             localDaemonDriver.setButton(MouseButton.LEFT, false)
         }
@@ -512,11 +537,11 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        pointerScaleSendJob?.cancel()
         WirelessPairingCoordinator.setOnDaemonStartedCallback(null)
-        WirelessPairingCoordinator.stopDiscovery()
         airMouseController.stop()
         glassesImuController.unregister()
         displayMonitor.stop()
-        localDaemonDriver.disconnect()
+        localDaemonDriver.shutdown()
     }
 }

@@ -195,4 +195,24 @@ class TouchpadGestureEngineTest {
         assertTrue(cb.moves.size > movesAfterPalm)
         assertTrue(cb.moves.last().first > 0f)
     }
+
+    @Test
+    fun doubleTapToDrag_stillWorksWhenSingleTapToClickIsDisabled() {
+        var now = 1000L
+        val cb = RecordingCallbacks()
+        val engine = TouchpadGestureEngine(cb) { now }
+        val settings = PointerSettings(tapToClick = false, doubleTapToDrag = true)
+
+        // First tap does NOT emit a click, but still records double-tap anchor
+        engine.onTouchFrame(listOf(TouchpadGestureEngine.TouchPoint(1, 100f, 100f)), settings)
+        now += 60L
+        engine.onTouchFrame(emptyList(), settings)
+        assertTrue(cb.clicks.isEmpty())
+
+        // Second tap within window starts drag
+        now += 110L
+        engine.onTouchFrame(listOf(TouchpadGestureEngine.TouchPoint(2, 104f, 102f)), settings)
+        assertTrue(cb.isDragging)
+        assertEquals(listOf(MouseButton.LEFT to true), cb.buttonEvents)
+    }
 }

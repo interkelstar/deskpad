@@ -19,6 +19,8 @@ import me.kelstar.deskpad.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface GlassesImuState {
@@ -40,6 +42,18 @@ sealed interface GlassesImuState {
  */
 class GlassesImuController(context: Context) {
 
+    private data class TimedAngularRate(
+        val yawRightRadPerSec: Float,
+        val pitchDownRadPerSec: Float,
+        val timestampNs: Long,
+    )
+
+    private class ReaderSession(
+        val deviceId: Int,
+        val active: AtomicBoolean = AtomicBoolean(true),
+        @Volatile var thread: Thread? = null,
+    )
+
     private val appContext = context.applicationContext
     private val usbManager: UsbManager? = appContext.getSystemService(UsbManager::class.java)
 
@@ -47,13 +61,7 @@ class GlassesImuController(context: Context) {
     val state: StateFlow<GlassesImuState> = _state.asStateFlow()
 
     @Volatile
-    private var latestYawRightRadPerSec: Float = 0f
-
-    @Volatile
-    private var latestPitchDownRadPerSec: Float = 0f
-
-    @Volatile
-    private var latestSampleTimeNs: Long = 0L
+    private var latestSample: TimedAngularRate? = null
 
     @Volatile
     private var streamingDesired: Boolean = false
@@ -64,10 +72,18 @@ class GlassesImuController(context: Context) {
     @Volatile
     private var currentMatch: GlassesModelMatch? = null
 
-    private val running = AtomicBoolean(false)
     @Volatile
-    private var activeReaderDeviceId: Int = -1
-    private var readerThread: Thread? = null
+    private var currentSession: ReaderSession? = null
+
+    // Single-threaded executor strictly serializes USB open / read / disable / close
+    // so stopReader() never blocks the Main thread and a new session never races an exiting one.
+    private val imuExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "deskpad-glasses-imu").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY + 1
+        }
+    }
+
     private var receiverRegistered = false
     private var permissionRequestedForDeviceId: Int = -1
 
@@ -127,6 +143,7 @@ class GlassesImuController(context: Context) {
             runCatching { appContext.unregisterReceiver(usbReceiver) }
             receiverRegistered = false
         }
+        imuExecutor.shutdownNow()
     }
 
     fun startStreaming(autoRequestPermission: Boolean = true) {
@@ -163,16 +180,15 @@ class GlassesImuController(context: Context) {
     }
 
     /**
-     * Lock-free read of the latest glasses angular velocity for AirMouseEngine.
+     * Lock-free atomic read of the latest glasses angular velocity for AirMouseEngine.
      * Returns (0f, 0f) automatically if no glasses are active or the last packet is >120ms old.
      */
     fun getLatestAngularRate(): Pair<Float, Float> {
-        val ts = latestSampleTimeNs
-        if (ts == 0L) return 0f to 0f
-        if ((SystemClock.elapsedRealtimeNanos() - ts) > SAMPLE_EXPIRY_NS) {
+        val sample = latestSample ?: return 0f to 0f
+        if ((SystemClock.elapsedRealtimeNanos() - sample.timestampNs) > SAMPLE_EXPIRY_NS) {
             return 0f to 0f
         }
-        return latestYawRightRadPerSec to latestPitchDownRadPerSec
+        return sample.yawRightRadPerSec to sample.pitchDownRadPerSec
     }
 
     fun refreshDevices(autoRequestPermission: Boolean) {
@@ -223,48 +239,57 @@ class GlassesImuController(context: Context) {
     }
 
     private fun startReader(device: UsbDevice, match: GlassesModelMatch) {
-        if (running.get() && activeReaderDeviceId == device.deviceId) return
-        if (running.get()) {
-            stopReader()
-        }
+        val existing = currentSession
+        if (existing != null && existing.active.get() && existing.deviceId == device.deviceId) return
+        if (imuExecutor.isShutdown) return
+        stopReader()
         val manager = usbManager ?: return
-        activeReaderDeviceId = device.deviceId
-        running.set(true)
+        val session = ReaderSession(deviceId = device.deviceId)
+        currentSession = session
         _state.value = GlassesImuState.Active(match.displayName)
 
-        val thread = Thread({
-            runReaderLoop(manager, device, match)
-        }, "deskpad-glasses-imu").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY + 1
+        runCatching {
+            imuExecutor.execute {
+                if (!session.active.get() || currentSession !== session) return@execute
+                session.thread = Thread.currentThread()
+                try {
+                    runReaderLoop(session, manager, device, match)
+                } finally {
+                    session.thread = null
+                    // Clear interrupted flag before returning the worker thread to the executor pool
+                    Thread.interrupted()
+                }
+            }
         }
-        readerThread = thread
-        thread.start()
     }
 
     private fun stopReader() {
-        running.set(false)
-        activeReaderDeviceId = -1
-        readerThread?.let { t ->
-            t.interrupt()
-            runCatching { t.join(350L) }
+        val prev = currentSession
+        currentSession = null
+        if (prev != null) {
+            prev.active.set(false)
+            prev.thread?.interrupt()
         }
-        readerThread = null
         clearSample()
     }
 
     private fun clearSample() {
-        latestYawRightRadPerSec = 0f
-        latestPitchDownRadPerSec = 0f
-        latestSampleTimeNs = 0L
+        latestSample = null
     }
 
-    private fun runReaderLoop(manager: UsbManager, device: UsbDevice, match: GlassesModelMatch) {
+    private fun runReaderLoop(
+        session: ReaderSession,
+        manager: UsbManager,
+        device: UsbDevice,
+        match: GlassesModelMatch,
+    ) {
         val conn = manager.openDevice(device)
         if (conn == null) {
             Log.w(TAG, "Failed to open USB device ${match.displayName}")
-            running.set(false)
-            _state.value = GlassesImuState.Error(match.displayName, appContext.getString(R.string.err_usb_open_failed))
+            session.active.set(false)
+            if (currentSession === session) {
+                _state.value = GlassesImuState.Error(match.displayName, appContext.getString(R.string.err_usb_open_failed))
+            }
             return
         }
 
@@ -273,17 +298,19 @@ class GlassesImuController(context: Context) {
             val endpoints = resolveAndClaimInterfaces(conn, device, match, claimedInterfaces)
             if (endpoints == null) {
                 Log.w(TAG, "No suitable HID IMU endpoint found on ${match.displayName}")
-                _state.value = GlassesImuState.Error(match.displayName, appContext.getString(R.string.err_usb_imu_not_found))
+                if (currentSession === session) {
+                    _state.value = GlassesImuState.Error(match.displayName, appContext.getString(R.string.err_usb_imu_not_found))
+                }
                 return
             }
 
             Log.i(
                 TAG,
                 "Opened ${match.displayName} (${match.family}): inEps=${endpoints.inEps.map { "0x${it.address.toString(16)}" }} " +
-                    "outEps=${endpoints.outEps.map { "0x${it.address.toString(16)}" }}",
+                    "outEps=${endpoints.outEps.map { "0x${it.address.toString(16)}" }} iface=${endpoints.controlInterfaceId}",
             )
 
-            sendImuToggle(conn, match, endpoints.outEps, enable = true)
+            sendImuToggle(conn, match, endpoints, enable = true)
 
             val bufSize = endpoints.inEps.maxOf { it.maxPacketSize }.coerceIn(64, 512)
             val buf = ByteArray(bufSize)
@@ -293,7 +320,7 @@ class GlassesImuController(context: Context) {
             var activeInEp: UsbEndpoint? = if (endpoints.inEps.size == 1) endpoints.inEps.first() else null
             var probeIdx = 0
 
-            while (running.get() && !Thread.currentThread().isInterrupted) {
+            while (session.active.get() && currentSession === session && !Thread.currentThread().isInterrupted) {
                 val ep = activeInEp ?: endpoints.inEps[probeIdx++ % endpoints.inEps.size]
                 val timeout = if (activeInEp != null) READ_TIMEOUT_MS else 45
                 val n = conn.bulkTransfer(ep, buf, buf.size, timeout)
@@ -340,13 +367,15 @@ class GlassesImuController(context: Context) {
                     }
                 }
 
-                if (rate != null) {
+                if (rate != null && currentSession === session) {
                     if (activeInEp == null) {
                         activeInEp = ep
                     }
-                    latestYawRightRadPerSec = rate.yawRightRadPerSec
-                    latestPitchDownRadPerSec = rate.pitchDownRadPerSec
-                    latestSampleTimeNs = nowNs
+                    latestSample = TimedAngularRate(
+                        yawRightRadPerSec = rate.yawRightRadPerSec,
+                        pitchDownRadPerSec = rate.pitchDownRadPerSec,
+                        timestampNs = nowNs,
+                    )
                     if (loggedPackets < 6) {
                         loggedPackets++
                         Log.i(
@@ -359,25 +388,28 @@ class GlassesImuController(context: Context) {
             }
 
             // Gracefully turn IMU stream back off when stopping so glasses don't waste power
-            runCatching { sendImuToggle(conn, match, endpoints.outEps, enable = false) }
+            runCatching { sendImuToggle(conn, match, endpoints, enable = false) }
         } catch (e: Throwable) {
             Log.w(TAG, "Glasses IMU reader error (${match.displayName}): ${e.message}")
-            if (running.get()) {
+            if (session.active.get() && currentSession === session) {
                 _state.value = GlassesImuState.Error(match.displayName, e.message ?: appContext.getString(R.string.err_usb_read_failed))
             }
         } finally {
-            clearSample()
+            session.active.set(false)
+            if (currentSession === session) {
+                clearSample()
+            }
             claimedInterfaces.forEach { iface ->
                 runCatching { conn.releaseInterface(iface) }
             }
             runCatching { conn.close() }
-            running.set(false)
         }
     }
 
     private data class EndpointSet(
         val inEps: List<UsbEndpoint>,
         val outEps: List<UsbEndpoint>,
+        val controlInterfaceId: Int,
     )
 
     private fun resolveAndClaimInterfaces(
@@ -415,14 +447,16 @@ class GlassesImuController(context: Context) {
                 if (hidIfaces.isEmpty()) return null
                 val inEps = mutableListOf<UsbEndpoint>()
                 val outEps = mutableListOf<UsbEndpoint>()
+                var firstClaimedId = 0
                 for (iface in hidIfaces) {
                     if (claim(iface)) {
+                        if (inEps.isEmpty()) firstClaimedId = iface.id
                         findEndpoint(iface, UsbConstants.USB_DIR_IN)?.let { inEps.add(it) }
                         findEndpoint(iface, UsbConstants.USB_DIR_OUT)?.let { outEps.add(it) }
                     }
                 }
                 if (inEps.isEmpty()) return null
-                return EndpointSet(inEps, outEps)
+                return EndpointSet(inEps, outEps, firstClaimedId)
             }
             GlassesFamily.VITURE_GEN2, GlassesFamily.RAYNEO -> {
                 val hidIface = interfaces.firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_HID }
@@ -431,7 +465,7 @@ class GlassesImuController(context: Context) {
                 if (!claim(hidIface)) return null
                 val inEp = findEndpoint(hidIface, UsbConstants.USB_DIR_IN) ?: return null
                 val outEps = listOfNotNull(findEndpoint(hidIface, UsbConstants.USB_DIR_OUT))
-                return EndpointSet(listOf(inEp), outEps)
+                return EndpointSet(listOf(inEp), outEps, hidIface.id)
             }
             GlassesFamily.XREAL -> {
                 val targetId = if (match.isXrealUltra) 2 else 3
@@ -441,7 +475,7 @@ class GlassesImuController(context: Context) {
                 if (!claim(imuIface)) return null
                 val inEp = findEndpoint(imuIface, UsbConstants.USB_DIR_IN) ?: return null
                 val outEps = listOfNotNull(findEndpoint(imuIface, UsbConstants.USB_DIR_OUT))
-                return EndpointSet(listOf(inEp), outEps)
+                return EndpointSet(listOf(inEp), outEps, imuIface.id)
             }
             GlassesFamily.ROKID -> {
                 val targetAddr = if (match.productId == 0x162D) 0x83 else 0x82
@@ -450,7 +484,7 @@ class GlassesImuController(context: Context) {
                         val ep = iface.getEndpoint(i)
                         if (ep.address == targetAddr) {
                             if (!claim(iface)) return null
-                            return EndpointSet(listOf(ep), listOfNotNull(findEndpoint(iface, UsbConstants.USB_DIR_OUT)))
+                            return EndpointSet(listOf(ep), listOfNotNull(findEndpoint(iface, UsbConstants.USB_DIR_OUT)), iface.id)
                         }
                     }
                 }
@@ -460,6 +494,7 @@ class GlassesImuController(context: Context) {
                 return EndpointSet(
                     listOfNotNull(findEndpoint(fallback, UsbConstants.USB_DIR_IN)),
                     listOfNotNull(findEndpoint(fallback, UsbConstants.USB_DIR_OUT)),
+                    fallback.id,
                 )
             }
         }
@@ -468,7 +503,7 @@ class GlassesImuController(context: Context) {
     private fun sendImuToggle(
         conn: UsbDeviceConnection,
         match: GlassesModelMatch,
-        outEps: List<UsbEndpoint>,
+        endpoints: EndpointSet,
         enable: Boolean,
     ) {
         val cmd: ByteArray? = when (match.family) {
@@ -480,6 +515,7 @@ class GlassesImuController(context: Context) {
         }
         if (cmd == null) return
 
+        val outEps = endpoints.outEps
         if (outEps.isNotEmpty()) {
             for (ep in outEps) {
                 val payload = if (match.family == GlassesFamily.VITURE_GEN1 && ep.maxPacketSize == 64) {
@@ -491,8 +527,9 @@ class GlassesImuController(context: Context) {
                 Log.i(TAG, "${match.displayName} OUT 0x${ep.address.toString(16)} enable=$enable -> $written/${payload.size} B")
             }
         } else {
-            val written = conn.controlTransfer(0x21, 0x09, 0x0200, 0, cmd, cmd.size, WRITE_TIMEOUT_MS)
-            Log.i(TAG, "${match.displayName} control SET_REPORT enable=$enable -> $written/${cmd.size} B")
+            val wIndex = endpoints.controlInterfaceId
+            val written = conn.controlTransfer(0x21, 0x09, 0x0200, wIndex, cmd, cmd.size, WRITE_TIMEOUT_MS)
+            Log.i(TAG, "${match.displayName} control SET_REPORT iface=$wIndex enable=$enable -> $written/${cmd.size} B")
         }
     }
 

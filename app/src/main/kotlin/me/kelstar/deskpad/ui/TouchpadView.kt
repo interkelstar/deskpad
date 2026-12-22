@@ -102,6 +102,14 @@ class TouchpadView(context: Context) : View(context) {
         return true
     }
 
+    override fun onDetachedFromWindow() {
+        if (activePoints.isNotEmpty()) {
+            activePoints.clear()
+            onTouchFrame?.invoke(emptyList())
+        }
+        super.onDetachedFromWindow()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val step = 34f * density

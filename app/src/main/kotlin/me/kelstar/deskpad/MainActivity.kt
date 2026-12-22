@@ -23,7 +23,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import me.kelstar.deskpad.pointer.ControlMode
 import me.kelstar.deskpad.pointer.PointerViewModel
 import me.kelstar.deskpad.ui.DeskPadScreen
@@ -56,9 +58,7 @@ class MainActivity : ComponentActivity() {
             }
             PendingNotificationAction.AUTO_START -> {
                 // Start still works even if user declined notifications
-                viewModel.startLocalDaemonViaWirelessAdb {
-                    openDeveloperSettings("toggle_adb_wireless")
-                }
+                viewModel.startLocalDaemonViaWirelessAdb()
             }
             PendingNotificationAction.NONE -> Unit
         }
@@ -66,6 +66,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.getString(STATE_PENDING_NOTIFICATION_ACTION)?.let { saved ->
+            pendingNotificationAction = runCatching {
+                PendingNotificationAction.valueOf(saved)
+            }.getOrDefault(PendingNotificationAction.NONE)
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -79,6 +84,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    viewModel.openDeveloperSettingsEvent.collect { highlightKey ->
+                        if (!isFinishing && !isDestroyed) {
+                            openDeveloperSettings(highlightKey)
+                        }
+                    }
+                }
+            }
 
             LaunchedEffect(uiState.settings.keepScreenOn) {
                 if (uiState.settings.keepScreenOn) {
@@ -200,9 +215,16 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
-        viewModel.startLocalDaemonViaWirelessAdb {
-            openDeveloperSettings("toggle_adb_wireless")
-        }
+        viewModel.startLocalDaemonViaWirelessAdb()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_NOTIFICATION_ACTION, pendingNotificationAction.name)
+    }
+
+    companion object {
+        private const val STATE_PENDING_NOTIFICATION_ACTION = "pending_notification_action"
     }
 
     private fun beginNotificationPairingAndOpenDevSettings() {

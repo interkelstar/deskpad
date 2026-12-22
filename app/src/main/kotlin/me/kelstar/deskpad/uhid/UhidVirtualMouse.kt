@@ -28,9 +28,10 @@ class UhidVirtualMouse(
             if (openFlag.get()) return true
             return try {
                 val descriptor = Os.open("/dev/uhid", OsConstants.O_RDWR, 0)
+                // Assign immediately so closeInternal() always closes the FD if writeAll() fails
+                fd = descriptor
                 val createPacket = UhidProtocol.buildCreate2Packet(name = deviceName)
                 writeAll(descriptor, createPacket)
-                fd = descriptor
                 openFlag.set(true)
                 startEventDrainLoop(descriptor)
                 Log.i(TAG, "Opened /dev/uhid virtual mouse '$deviceName'")

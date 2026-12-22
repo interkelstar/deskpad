@@ -1,11 +1,14 @@
 package me.kelstar.deskpad.uhid
 
 import me.kelstar.deskpad.adb.DeskPadAdbManager
+import me.kelstar.deskpad.adb.WirelessPairingCoordinator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.ConnectException
 
 class DisplayBindingHelperTest {
 
@@ -126,5 +129,87 @@ class DisplayBindingHelperTest {
         assertEquals(false, DeskPadAdbManager.parseLaunchUsbDebugging("USB_ADB=null\nSTARTED"))
         assertNull(DeskPadAdbManager.parseLaunchUsbDebugging("USB_ADB=\r\nSTARTED"))
         assertNull(DeskPadAdbManager.parseLaunchUsbDebugging("STARTED\r\n"))
+    }
+
+    @Test
+    fun isEligibleExternalDisplay_rejectsVirtualOverlayInternalAndOffDisplays() {
+        assertTrue(
+            DisplayBindingHelper.isEligibleExternalDisplay(
+                displayId = 2,
+                uniqueId = "local:12345",
+                type = DisplayBindingHelper.DISPLAY_TYPE_EXTERNAL,
+                state = DisplayBindingHelper.DISPLAY_STATE_ON,
+            )
+        )
+        assertTrue(
+            DisplayBindingHelper.isEligibleExternalDisplay(
+                displayId = 3,
+                uniqueId = "wifi:cast",
+                type = DisplayBindingHelper.DISPLAY_TYPE_WIFI,
+                state = DisplayBindingHelper.DISPLAY_STATE_ON,
+            )
+        )
+        assertFalse(
+            DisplayBindingHelper.isEligibleExternalDisplay(
+                displayId = 4,
+                uniqueId = "virtual:screenrecord",
+                type = DisplayBindingHelper.DISPLAY_TYPE_VIRTUAL,
+                state = DisplayBindingHelper.DISPLAY_STATE_ON,
+            )
+        )
+        assertFalse(
+            DisplayBindingHelper.isEligibleExternalDisplay(
+                displayId = 5,
+                uniqueId = "overlay:1",
+                type = DisplayBindingHelper.DISPLAY_TYPE_OVERLAY,
+                state = DisplayBindingHelper.DISPLAY_STATE_ON,
+            )
+        )
+        assertFalse(
+            DisplayBindingHelper.isEligibleExternalDisplay(
+                displayId = 2,
+                uniqueId = "local:12345",
+                type = DisplayBindingHelper.DISPLAY_TYPE_EXTERNAL,
+                state = DisplayBindingHelper.DISPLAY_STATE_OFF,
+            )
+        )
+        assertFalse(
+            DisplayBindingHelper.isEligibleExternalDisplay(
+                displayId = 0,
+                uniqueId = "local:0",
+                type = DisplayBindingHelper.DISPLAY_TYPE_INTERNAL,
+                state = DisplayBindingHelper.DISPLAY_STATE_ON,
+            )
+        )
+    }
+
+    @Test
+    fun isLocalDeviceAddress_matchesLoopbackAndLocalInterfacesAndStripsIpv6Scope() {
+        val localIps = setOf("127.0.0.1", "::1", "192.168.1.122", "fe80::1234:abcd")
+        assertTrue(WirelessPairingCoordinator.isLocalDeviceAddress("127.0.0.1", localIps))
+        assertTrue(WirelessPairingCoordinator.isLocalDeviceAddress("::1", localIps))
+        assertTrue(WirelessPairingCoordinator.isLocalDeviceAddress("192.168.1.122", localIps))
+        assertTrue(WirelessPairingCoordinator.isLocalDeviceAddress("fe80::1234:abcd%wlan0", localIps))
+        assertFalse(WirelessPairingCoordinator.isLocalDeviceAddress("192.168.1.200", localIps))
+        assertFalse(WirelessPairingCoordinator.isLocalDeviceAddress(null, localIps))
+        assertFalse(WirelessPairingCoordinator.isLocalDeviceAddress("", localIps))
+    }
+
+    @Test
+    fun resolvePairingConnectHost_routesLinkLocalIpv6ToLoopbackAndPreservesValidHosts() {
+        assertEquals("192.168.1.122", WirelessPairingCoordinator.resolvePairingConnectHost("192.168.1.122"))
+        assertEquals("127.0.0.1", WirelessPairingCoordinator.resolvePairingConnectHost("fe80::1234:abcd%wlan0"))
+        assertEquals("127.0.0.1", WirelessPairingCoordinator.resolvePairingConnectHost("FE80::1"))
+        assertEquals("127.0.0.1", WirelessPairingCoordinator.resolvePairingConnectHost(null))
+        assertEquals("127.0.0.1", WirelessPairingCoordinator.resolvePairingConnectHost(""))
+        assertEquals("fd00::42", WirelessPairingCoordinator.resolvePairingConnectHost("fd00::42"))
+    }
+
+    @Test
+    fun isLibAdbHandshakeFailure_distinguishesSwallowedTlsErrorFromTcpAndMdnsErrors() {
+        assertTrue(DeskPadAdbManager.isLibAdbHandshakeFailure(IOException("Connection failed")))
+        assertFalse(DeskPadAdbManager.isLibAdbHandshakeFailure(IOException("Connection failed", ConnectException("refused"))))
+        assertFalse(DeskPadAdbManager.isLibAdbHandshakeFailure(IOException("Could not find any valid host address or port")))
+        assertFalse(DeskPadAdbManager.isLibAdbHandshakeFailure(InterruptedException("Timed out")))
     }
 }

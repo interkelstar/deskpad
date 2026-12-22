@@ -131,10 +131,7 @@ object DisplayBindingHelper {
                     ?: "null"
             }
             val formatted = String.format(java.util.Locale.US, "%.2f", clamped)
-            ProcessBuilder("settings", "put", "system", POINTER_SCALE_KEY, formatted)
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
+            runCommandQuietly("settings", "put", "system", POINTER_SCALE_KEY, formatted)
         } catch (_: Throwable) {
         }
     }
@@ -164,23 +161,14 @@ object DisplayBindingHelper {
             } else {
                 arrayOf("settings", "put", "system", POINTER_SCALE_KEY, original)
             }
-            ProcessBuilder(*cmd)
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
+            runCommandQuietly(*cmd)
         } catch (_: Throwable) {
         }
     }
 
     fun wakeExternalDisplay(displayId: Int) {
         if (displayId <= 0) return
-        try {
-            ProcessBuilder("input", "-d", displayId.toString(), "keyevent", "KEYCODE_WAKEUP")
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
-        } catch (_: Throwable) {
-        }
+        runCommandQuietly("input", "-d", displayId.toString(), "keyevent", "KEYCODE_WAKEUP")
     }
 
     fun sendExternalKeyEvent(displayId: Int, keyCode: Int, followUpKeyCode: Int = 0) {
@@ -249,10 +237,7 @@ object DisplayBindingHelper {
 
     private fun dispatchKeyEvent(displayId: Int, keyCode: Int) {
         if (injectKeyEventFast(displayId, keyCode)) return
-        ProcessBuilder("input", "-d", displayId.toString(), "keyevent", keyCode.toString())
-            .redirectErrorStream(true)
-            .start()
-            .waitFor()
+        runCommandQuietly("input", "-d", displayId.toString(), "keyevent", keyCode.toString())
     }
 
     private fun injectKeyEventFast(displayId: Int, keyCode: Int): Boolean {
@@ -309,10 +294,7 @@ object DisplayBindingHelper {
                     savedTopologySetting = current
                 }
             }
-            ProcessBuilder("settings", "put", "secure", TOPOLOGY_KEY, "0")
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
+            runCommandQuietly("settings", "put", "secure", TOPOLOGY_KEY, "0")
         } catch (_: Throwable) {
         }
     }
@@ -320,28 +302,16 @@ object DisplayBindingHelper {
     private fun restorePhoneDisplayTopology() {
         val original = savedTopologySetting ?: "1"
         savedTopologySetting = null
-        try {
-            ProcessBuilder("settings", "put", "secure", TOPOLOGY_KEY, original)
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
-        } catch (_: Throwable) {
-        }
+        runCommandQuietly("settings", "put", "secure", TOPOLOGY_KEY, original)
     }
 
     fun launchDeskPadOnPhoneDisplay(packageName: String = "me.kelstar.deskpad") {
-        try {
-            ProcessBuilder(
-                "am", "start",
-                "-n", "$packageName/.MainActivity",
-                "--display", "0",
-                "--activity-single-top",
-            )
-                .redirectErrorStream(true)
-                .start()
-                .waitFor()
-        } catch (_: Throwable) {
-        }
+        runCommandQuietly(
+            "am", "start",
+            "-n", "$packageName/.MainActivity",
+            "--display", "0",
+            "--activity-single-top",
+        )
     }
 
     fun readUsbDebuggingEnabled(): Boolean? {
@@ -361,9 +331,27 @@ object DisplayBindingHelper {
         }
     }
 
+    private fun runCommandQuietly(vararg cmd: String) {
+        var proc: Process? = null
+        try {
+            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            runCatching { proc.outputStream.close() }
+            runCatching { proc.inputStream.bufferedReader().use { it.readText() } }
+            val finished = proc.waitFor(3_000L, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+            }
+        } catch (_: Throwable) {
+        } finally {
+            proc?.let { closeProcessStreams(it) }
+        }
+    }
+
     private fun runBoundedCommandOutput(timeoutMs: Long, vararg cmd: String): String? {
+        var proc: Process? = null
         return try {
-            val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            runCatching { proc.outputStream.close() }
             val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
                 proc.destroyForcibly()
@@ -373,6 +361,8 @@ object DisplayBindingHelper {
             proc.inputStream.bufferedReader().use { it.readText() }
         } catch (_: Throwable) {
             null
+        } finally {
+            proc?.let { closeProcessStreams(it) }
         }
     }
 
@@ -395,20 +385,80 @@ object DisplayBindingHelper {
     }
 
     private fun runCommandOutput(vararg cmd: String): String? {
+        var proc: Process? = null
         return try {
-            val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            runCatching { proc.outputStream.close() }
             val out = proc.inputStream.bufferedReader().use { it.readText() }
-            proc.waitFor()
+            proc.waitFor(5_000L, TimeUnit.MILLISECONDS)
             out
         } catch (_: Throwable) {
             null
+        } finally {
+            proc?.let { closeProcessStreams(it) }
         }
+    }
+
+    private fun closeProcessStreams(proc: Process) {
+        runCatching { proc.inputStream.close() }
+        runCatching { proc.errorStream.close() }
+        runCatching { proc.outputStream.close() }
+    }
+
+    internal fun isEligibleExternalDisplay(
+        displayId: Int,
+        uniqueId: String?,
+        type: Int,
+        state: Int,
+    ): Boolean {
+        if (displayId <= 0) return false
+        if (uniqueId.isNullOrBlank()) return false
+        // Reject virtual, overlay, and internal displays (screen recorders, scrcpy, MediaProjection, etc.)
+        if (type == DISPLAY_TYPE_VIRTUAL || type == DISPLAY_TYPE_OVERLAY || type == DISPLAY_TYPE_INTERNAL) {
+            return false
+        }
+        // Skip powered-off displays
+        if (state == DISPLAY_STATE_OFF) return false
+        return true
     }
 
     fun findExternalDisplay(): ExternalDisplayTarget? {
         findViaDisplayManagerGlobal()?.let { return it }
         findViaIDisplayManager()?.let { return it }
         return null
+    }
+
+    private fun selectBestExternalDisplay(
+        displayIds: IntArray,
+        infoProvider: (Int) -> Any?,
+    ): ExternalDisplayTarget? {
+        var fallbackCandidate: ExternalDisplayTarget? = null
+        for (id in displayIds) {
+            if (id <= 0) continue
+            val info = infoProvider(id) ?: continue
+            val uniqueId = runCatching { info.javaClass.getField("uniqueId").get(info) as? String }.getOrNull()
+            val type = runCatching { info.javaClass.getField("type").getInt(info) }.getOrDefault(DISPLAY_TYPE_UNKNOWN)
+            val state = runCatching { info.javaClass.getField("state").getInt(info) }.getOrDefault(DISPLAY_STATE_UNKNOWN)
+            if (!isEligibleExternalDisplay(id, uniqueId, type, state)) continue
+            val width = runCatching { info.javaClass.getField("logicalWidth").getInt(info) }.getOrDefault(1920)
+            val height = runCatching { info.javaClass.getField("logicalHeight").getInt(info) }.getOrDefault(1080)
+            val dpi = runCatching { info.javaClass.getField("logicalDensityDpi").getInt(info) }.getOrDefault(200)
+            val target = ExternalDisplayTarget(
+                displayId = id,
+                uniqueId = uniqueId!!,
+                width = if (width > 0) width else 1920,
+                height = if (height > 0) height else 1080,
+                densityDpi = if (dpi > 0) dpi else 200,
+            )
+            // Prefer physical wired external displays (USB-C AR glasses / HDMI) over Wi-Fi / unknown
+            if (type == DISPLAY_TYPE_EXTERNAL) {
+                return target
+            }
+            if (fallbackCandidate == null) {
+                fallbackCandidate = target
+            }
+        }
+        return fallbackCandidate
     }
 
     private fun findViaDisplayManagerGlobal(): ExternalDisplayTarget? {
@@ -418,24 +468,9 @@ object DisplayBindingHelper {
             val displayIds = dmgClass.getMethod("getDisplayIds").invoke(instance) as? IntArray
                 ?: return null
             val getDisplayInfo = dmgClass.getMethod("getDisplayInfo", Int::class.javaPrimitiveType)
-            for (id in displayIds) {
-                if (id == 0) continue
-                val info = getDisplayInfo.invoke(instance, id) ?: continue
-                val uniqueId = info.javaClass.getField("uniqueId").get(info) as? String
-                if (!uniqueId.isNullOrBlank()) {
-                    val width = runCatching { info.javaClass.getField("logicalWidth").getInt(info) }.getOrDefault(1920)
-                    val height = runCatching { info.javaClass.getField("logicalHeight").getInt(info) }.getOrDefault(1080)
-                    val dpi = runCatching { info.javaClass.getField("logicalDensityDpi").getInt(info) }.getOrDefault(200)
-                    return ExternalDisplayTarget(
-                        displayId = id,
-                        uniqueId = uniqueId,
-                        width = if (width > 0) width else 1920,
-                        height = if (height > 0) height else 1080,
-                        densityDpi = if (dpi > 0) dpi else 200,
-                    )
-                }
+            selectBestExternalDisplay(displayIds) { id ->
+                getDisplayInfo.invoke(instance, id)
             }
-            null
         } catch (_: Throwable) {
             null
         }
@@ -457,24 +492,9 @@ object DisplayBindingHelper {
             }.getOrNull() ?: return null
 
             val getDisplayInfo = dm.javaClass.getMethod("getDisplayInfo", Int::class.javaPrimitiveType)
-            for (id in ids) {
-                if (id == 0) continue
-                val info = getDisplayInfo.invoke(dm, id) ?: continue
-                val uniqueId = info.javaClass.getField("uniqueId").get(info) as? String
-                if (!uniqueId.isNullOrBlank()) {
-                    val width = runCatching { info.javaClass.getField("logicalWidth").getInt(info) }.getOrDefault(1920)
-                    val height = runCatching { info.javaClass.getField("logicalHeight").getInt(info) }.getOrDefault(1080)
-                    val dpi = runCatching { info.javaClass.getField("logicalDensityDpi").getInt(info) }.getOrDefault(200)
-                    return ExternalDisplayTarget(
-                        displayId = id,
-                        uniqueId = uniqueId,
-                        width = if (width > 0) width else 1920,
-                        height = if (height > 0) height else 1080,
-                        densityDpi = if (dpi > 0) dpi else 200,
-                    )
-                }
+            selectBestExternalDisplay(ids) { id ->
+                getDisplayInfo.invoke(dm, id)
             }
-            null
         } catch (_: Throwable) {
             null
         }
@@ -510,4 +530,15 @@ object DisplayBindingHelper {
 
     private const val TOPOLOGY_KEY = "include_default_display_in_topology"
     private const val POINTER_SCALE_KEY = "pointer_scale"
+
+    // Android android.view.Display constants (kept numeric so DisplayBindingHelper stays unit-testable)
+    internal const val DISPLAY_TYPE_UNKNOWN = 0
+    internal const val DISPLAY_TYPE_INTERNAL = 1
+    internal const val DISPLAY_TYPE_EXTERNAL = 2
+    internal const val DISPLAY_TYPE_WIFI = 3
+    internal const val DISPLAY_TYPE_OVERLAY = 4
+    internal const val DISPLAY_TYPE_VIRTUAL = 5
+    internal const val DISPLAY_STATE_UNKNOWN = 0
+    internal const val DISPLAY_STATE_OFF = 1
+    internal const val DISPLAY_STATE_ON = 2
 }

@@ -6,6 +6,7 @@
 
 # Keep embedded Wireless ADB client & crypto providers
 -keep class io.github.muntashirakon.adb.** { *; }
+-keep class io.github.muntashirakon.crypto.spake2.** { *; }
 -keep class org.conscrypt.** { *; }
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**

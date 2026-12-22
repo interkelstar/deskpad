@@ -239,9 +239,13 @@ class TouchpadGestureEngine(
         val elapsed = now - gestureStartTimeMs
         when (phase) {
             GesturePhase.ONE_FINGER_MAYBE_TAP -> {
-                if (settings.tapToClick && elapsed <= TAP_MAX_DURATION_MS) {
-                    callbacks.onClick(MouseButton.LEFT)
-                    callbacks.onHapticTick()
+                if (elapsed <= TAP_MAX_DURATION_MS) {
+                    if (settings.tapToClick) {
+                        callbacks.onClick(MouseButton.LEFT)
+                        callbacks.onHapticTick()
+                    }
+                    // Always record tap timestamp/position so double-tap-to-drag works
+                    // even when single-tap-to-click is disabled in settings.
                     lastTapUpTimeMs = now
                     lastTapX = downStartX
                     lastTapY = downStartY

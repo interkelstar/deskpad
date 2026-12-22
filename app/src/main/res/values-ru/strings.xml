@@ -105,7 +105,9 @@
     <string name="checklist_pair_redo">Заново</string>
     <string name="checklist_driver_title">Драйвер курсора</string>
     <string name="checklist_driver_active">Активен и готов к работе</string>
+    <string name="checklist_driver_starting">Запуск драйвера…</string>
     <string name="checklist_driver_waiting">Ждёт включения «Отладки по Wi-Fi»…</string>
+    <string name="checklist_driver_needs_pair">Сначала выполните разовое сопряжение выше</string>
     <string name="checklist_driver_stopped">Остановлен — нажмите «Запустить» (автостарт при включении Wi-Fi-отладки)</string>
 
     <!-- Notifications & Toasts -->
