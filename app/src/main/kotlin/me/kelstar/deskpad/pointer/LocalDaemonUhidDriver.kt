@@ -56,6 +56,9 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
     private val _boundToExternalDisplay = MutableStateFlow(false)
     val boundToExternalDisplay: StateFlow<Boolean> = _boundToExternalDisplay.asStateFlow()
 
+    private val _usbDebuggingEnabled = MutableStateFlow<Boolean?>(null)
+    val usbDebuggingEnabled: StateFlow<Boolean?> = _usbDebuggingEnabled.asStateFlow()
+
     // Dedicated single-threaded FIFO writer prevents out-of-order mouse packets under 120Hz+ input
     private val txExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "deskpad-uhid-tx").apply { isDaemon = true }
@@ -105,9 +108,10 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 // Ask daemon to bind to external display (if connected) and return status
                 out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_REBIND_EXTERNAL_DISPLAY))
                 out.flush()
-                val ack = inp.read()
-                if (ack != UhidProtocol.ACK_READY_UNBOUND && ack != UhidProtocol.ACK_READY_BOUND_EXTERNAL) {
+                val decoded = UhidProtocol.decodeAck(inp.read())
+                if (decoded == null || !decoded.isReady) {
                     runCatching { s.close() }
+                    _usbDebuggingEnabled.value = null
                     val msg = appContext.getString(R.string.err_uhid_unavailable)
                     _state.value = DriverState.Error(msg)
                     return@withLock Result.failure(IllegalStateException(msg))
@@ -116,10 +120,12 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 socket = s
                 output = out
                 input = inp
-                updateReadyState(ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL)
+                _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
+                updateReadyState(decoded.isBoundExternal)
                 Result.success(Unit)
             } catch (e: Throwable) {
                 runCatching { candidateSocket?.close() }
+                _usbDebuggingEnabled.value = null
                 val msg = appContext.getString(R.string.err_daemon_not_running)
                 _state.value = DriverState.Error(msg)
                 Result.failure(e)
@@ -142,20 +148,23 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 s.soTimeout = 1_500
                 out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_PING))
                 out.flush()
-                val ack = inp.read()
+                val decoded = UhidProtocol.decodeAck(inp.read())
                 s.soTimeout = 0
-                if (ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL || ack == UhidProtocol.ACK_READY_UNBOUND) {
-                    updateReadyState(ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL)
+                if (decoded != null && decoded.isReady) {
+                    _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
+                    updateReadyState(decoded.isBoundExternal)
                     deferred.complete(true)
                 } else {
                     disconnectQuietly()
                     _boundToExternalDisplay.value = false
+                    _usbDebuggingEnabled.value = null
                     _state.value = DriverState.Error(appContext.getString(R.string.err_daemon_not_running))
                     deferred.complete(false)
                 }
             } catch (_: Throwable) {
                 disconnectQuietly()
                 _boundToExternalDisplay.value = false
+                _usbDebuggingEnabled.value = null
                 _state.value = DriverState.Error(appContext.getString(R.string.err_daemon_not_running))
                 deferred.complete(false)
             }
@@ -172,13 +181,21 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
                 s.soTimeout = 8_000
                 out.write(UhidProtocol.encodeDaemonFrame(UhidProtocol.CMD_REBIND_EXTERNAL_DISPLAY))
                 out.flush()
-                val ack = inp.read()
+                val decoded = UhidProtocol.decodeAck(inp.read())
                 s.soTimeout = 0
-                if (ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL || ack == UhidProtocol.ACK_READY_UNBOUND) {
-                    updateReadyState(ack == UhidProtocol.ACK_READY_BOUND_EXTERNAL)
+                if (decoded != null && decoded.isReady) {
+                    _usbDebuggingEnabled.value = decoded.usbDebuggingEnabled
+                    updateReadyState(decoded.isBoundExternal)
+                } else {
+                    disconnectQuietly()
+                    _boundToExternalDisplay.value = false
+                    _usbDebuggingEnabled.value = null
+                    _state.value = DriverState.Disconnected
                 }
             } catch (_: Throwable) {
                 disconnectQuietly()
+                _boundToExternalDisplay.value = false
+                _usbDebuggingEnabled.value = null
                 _state.value = DriverState.Disconnected
             }
         }
@@ -219,6 +236,7 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
         moveAccumulator.reset()
         scrollAccumulator.reset()
         _boundToExternalDisplay.value = false
+        _usbDebuggingEnabled.value = null
         _state.value = DriverState.Disconnected
     }
 
@@ -309,6 +327,7 @@ class LocalDaemonUhidDriver(context: Context) : PointerDriver {
         } catch (_: Throwable) {
             disconnectQuietly()
             _boundToExternalDisplay.value = false
+            _usbDebuggingEnabled.value = null
             _state.value = DriverState.Disconnected
         }
     }

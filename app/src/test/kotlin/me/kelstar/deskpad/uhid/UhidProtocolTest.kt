@@ -1,6 +1,9 @@
 package me.kelstar.deskpad.uhid
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -80,5 +83,39 @@ class UhidProtocolTest {
             totalX += ix
         }
         assertEquals(3, totalX)
+    }
+
+    @Test
+    fun daemonAck_encodesDecodesAndStaysBackwardCompatible() {
+        // EOF must return null before bitmasking
+        assertNull(UhidProtocol.decodeAck(-1))
+
+        // Legacy raw ACKs (upper nibble 0x00 -> unknown USB debugging state)
+        val legacyUnbound = UhidProtocol.decodeAck(UhidProtocol.ACK_READY_UNBOUND)!!
+        assertTrue(legacyUnbound.isReady)
+        assertFalse(legacyUnbound.isBoundExternal)
+        assertNull(legacyUnbound.usbDebuggingEnabled)
+
+        val legacyBound = UhidProtocol.decodeAck(UhidProtocol.ACK_READY_BOUND_EXTERNAL)!!
+        assertTrue(legacyBound.isReady)
+        assertTrue(legacyBound.isBoundExternal)
+        assertNull(legacyBound.usbDebuggingEnabled)
+
+        val notReady = UhidProtocol.decodeAck(UhidProtocol.ACK_NOT_READY)!!
+        assertFalse(notReady.isReady)
+
+        // Encoded ACKs with USB debugging state
+        for (status in listOf(
+            UhidProtocol.ACK_NOT_READY,
+            UhidProtocol.ACK_READY_UNBOUND,
+            UhidProtocol.ACK_READY_BOUND_EXTERNAL,
+        )) {
+            for (usb in listOf(true, false, null)) {
+                val raw = UhidProtocol.encodeAck(status, usb)
+                val decoded = UhidProtocol.decodeAck(raw)!!
+                assertEquals(status, decoded.status)
+                assertEquals(usb, decoded.usbDebuggingEnabled)
+            }
+        }
     }
 }

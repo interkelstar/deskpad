@@ -46,10 +46,47 @@ object UhidProtocol {
     const val CMD_SET_AUTO_LAUNCH: Byte = 0x09
     const val CMD_SHUTDOWN: Byte = 0x7F
 
-    /** Ping/rebind response codes from UhidDaemonMain */
+    /** Ping/rebind response codes from UhidDaemonMain (lower nibble = status, upper nibble = USB debugging state) */
     const val ACK_NOT_READY: Int = 0
     const val ACK_READY_UNBOUND: Int = 1
     const val ACK_READY_BOUND_EXTERNAL: Int = 2
+
+    const val ACK_STATUS_MASK: Int = 0x0F
+    const val ACK_USB_MASK: Int = 0xF0
+    const val ACK_USB_UNKNOWN: Int = 0x00
+    const val ACK_USB_ENABLED: Int = 0x10
+    const val ACK_USB_DISABLED: Int = 0x20
+
+    data class DaemonAck(
+        val status: Int,
+        val usbDebuggingEnabled: Boolean?,
+    ) {
+        val isReady: Boolean
+            get() = status == ACK_READY_UNBOUND || status == ACK_READY_BOUND_EXTERNAL
+
+        val isBoundExternal: Boolean
+            get() = status == ACK_READY_BOUND_EXTERNAL
+    }
+
+    fun encodeAck(status: Int, usbDebuggingEnabled: Boolean?): Int {
+        val usbBits = when (usbDebuggingEnabled) {
+            true -> ACK_USB_ENABLED
+            false -> ACK_USB_DISABLED
+            null -> ACK_USB_UNKNOWN
+        }
+        return (status and ACK_STATUS_MASK) or usbBits
+    }
+
+    fun decodeAck(rawByte: Int): DaemonAck? {
+        if (rawByte < 0) return null
+        val status = rawByte and ACK_STATUS_MASK
+        val usb = when (rawByte and ACK_USB_MASK) {
+            ACK_USB_ENABLED -> true
+            ACK_USB_DISABLED -> false
+            else -> null
+        }
+        return DaemonAck(status = status, usbDebuggingEnabled = usb)
+    }
 
     /**
      * Standard 7-byte HID relative mouse descriptor:

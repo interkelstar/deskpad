@@ -98,17 +98,21 @@ class DeskPadAdbManager private constructor(
     class AdbNotReachableException(message: String) : IllegalStateException(message)
     class AdbAuthRevokedException(message: String) : IllegalStateException(message)
 
-    override suspend fun startDaemon(): Result<Unit> = startDaemon(
+    data class DaemonLaunchResult(
+        val usbDebuggingEnabled: Boolean?,
+    )
+
+    override suspend fun startDaemon(): Result<Unit> = startDaemonWithInfo(
         directHost = null,
         directPort = null,
         connectTimeoutMs = 6_000L,
-    )
+    ).map { Unit }
 
-    suspend fun startDaemon(
+    suspend fun startDaemonWithInfo(
         directHost: String?,
         directPort: Int?,
         connectTimeoutMs: Long = 6_000L,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<DaemonLaunchResult> = withContext(Dispatchers.IO) {
         try {
             var sslRejected = false
             val connected = try {
@@ -147,12 +151,12 @@ class DeskPadAdbManager private constructor(
             val launchCmd = buildLaunchShellCommand()
             Log.i(TAG, "Launching UhidDaemonMain via local Wireless ADB...")
             val stream = connection.openStream("shell:$launchCmd")
+            val launchOutput = StringBuilder()
             try {
                 // In libadb-android, AdbStream throws IOException("Stream closed.") on normal EOF
                 // once the remote shell command finishes — treat EOF/Stream closed as normal completion.
                 val buf = ByteArray(1024)
                 val input = stream.openInputStream()
-                val outSb = StringBuilder()
                 while (true) {
                     val n = try {
                         input.read(buf)
@@ -160,20 +164,25 @@ class DeskPadAdbManager private constructor(
                         -1
                     }
                     if (n <= 0) break
-                    outSb.append(String(buf, 0, n, Charsets.UTF_8))
+                    launchOutput.append(String(buf, 0, n, Charsets.UTF_8))
                 }
-                Log.i(TAG, "ADB shell launch output: ${outSb.toString().trim()}")
+                Log.i(TAG, "ADB shell launch output: ${launchOutput.toString().trim()}")
             } finally {
                 runCatching { stream.close() }
                 runCatching { connection.disconnect() }
             }
 
+            val usbEnabledFromShell = parseLaunchUsbDebugging(launchOutput.toString())
+
             // Wait up to 4 seconds for UhidDaemonMain to open /dev/uhid and bind 127.0.0.1:41937
             repeat(16) {
                 delay(250L)
                 if (isDaemonListening()) {
-                    Log.i(TAG, "Confirmed UhidDaemonMain is listening on ${UhidProtocol.DAEMON_TCP_HOST}:${UhidProtocol.DAEMON_TCP_PORT}")
-                    return@withContext Result.success(Unit)
+                    Log.i(
+                        TAG,
+                        "Confirmed UhidDaemonMain is listening on ${UhidProtocol.DAEMON_TCP_HOST}:${UhidProtocol.DAEMON_TCP_PORT} (usbAdb=$usbEnabledFromShell)",
+                    )
+                    return@withContext Result.success(DaemonLaunchResult(usbDebuggingEnabled = usbEnabledFromShell))
                 }
             }
 
@@ -214,7 +223,7 @@ class DeskPadAdbManager private constructor(
             "else " +
             "(nohup sh -c \"CLASSPATH=\$APK exec app_process / me.kelstar.deskpad.daemon.UhidDaemonMain </dev/null >/data/local/tmp/deskpad_daemon.log 2>&1\" </dev/null >/dev/null 2>&1 &); " +
             "fi; " +
-            "sleep 0.4; echo STARTED"
+            "sleep 0.4; echo \"USB_ADB=\$(cmd settings get global adb_enabled 2>/dev/null || settings get global adb_enabled 2>/dev/null)\"; echo STARTED"
     }
 
     private fun loadOrGenerateCredentials(context: Context): Pair<PrivateKey, Certificate> {
@@ -272,8 +281,28 @@ class DeskPadAdbManager private constructor(
 
         fun isUsbDebuggingEnabled(context: Context): Boolean? {
             return runCatching {
-                Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+                val raw = Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0)
+                when {
+                    raw == 1 -> true
+                    // Android 16/17+ redacts ADB_ENABLED to 0 for normal app UIDs; return null so UI
+                    // never displays a false "Off" warning before our shell daemon reports the true value.
+                    Build.VERSION.SDK_INT >= 36 -> null
+                    else -> false
+                }
             }.getOrNull()
+        }
+
+        internal fun parseLaunchUsbDebugging(shellOutput: String): Boolean? {
+            val line = shellOutput
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("USB_ADB=") }
+                ?: return null
+            return when (line.removePrefix("USB_ADB=").trim()) {
+                "1" -> true
+                "0", "null" -> false
+                else -> null
+            }
         }
     }
 }

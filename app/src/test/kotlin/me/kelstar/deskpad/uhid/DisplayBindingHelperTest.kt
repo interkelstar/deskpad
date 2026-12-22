@@ -1,6 +1,9 @@
 package me.kelstar.deskpad.uhid
 
+import me.kelstar.deskpad.adb.DeskPadAdbManager
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,5 +106,25 @@ class DisplayBindingHelperTest {
         val imeDump = sampleImeDump(inputShown = false, displayLine = "mSelectedDisplayId=7")
         val winDump = sampleWindowDump(imeDisplayId = 7)
         assertFalse(DisplayBindingHelper.isExternalImeVisibleInDumps(7, imeDump, winDump))
+    }
+
+    @Test
+    fun parseUsbDebuggingSetting_handlesAllValues() {
+        assertEquals(true, DisplayBindingHelper.parseUsbDebuggingSetting("1\n"))
+        assertEquals(true, DisplayBindingHelper.parseUsbDebuggingSetting(" 1\r\n"))
+        assertEquals(false, DisplayBindingHelper.parseUsbDebuggingSetting("0\n"))
+        assertEquals(false, DisplayBindingHelper.parseUsbDebuggingSetting("null\n"))
+        assertNull(DisplayBindingHelper.parseUsbDebuggingSetting(""))
+        assertNull(DisplayBindingHelper.parseUsbDebuggingSetting("Permission denial"))
+        assertNull(DisplayBindingHelper.parseUsbDebuggingSetting(null))
+    }
+
+    @Test
+    fun parseLaunchUsbDebugging_handlesPtyCrlfAndNoise() {
+        assertEquals(true, DeskPadAdbManager.parseLaunchUsbDebugging("some warning\r\nUSB_ADB=1\r\nSTARTED\r\n"))
+        assertEquals(false, DeskPadAdbManager.parseLaunchUsbDebugging("USB_ADB=0\r\nSTARTED\r\n"))
+        assertEquals(false, DeskPadAdbManager.parseLaunchUsbDebugging("USB_ADB=null\nSTARTED"))
+        assertNull(DeskPadAdbManager.parseLaunchUsbDebugging("USB_ADB=\r\nSTARTED"))
+        assertNull(DeskPadAdbManager.parseLaunchUsbDebugging("STARTED\r\n"))
     }
 }

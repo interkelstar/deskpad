@@ -6,6 +6,7 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import java.util.concurrent.TimeUnit
 
 /**
  * Binds our virtual UHID mouse port ([UhidProtocol.UHID_PHYS_PORT]) exclusively to any connected
@@ -340,6 +341,38 @@ object DisplayBindingHelper {
                 .start()
                 .waitFor()
         } catch (_: Throwable) {
+        }
+    }
+
+    fun readUsbDebuggingEnabled(): Boolean? {
+        runBoundedCommandOutput(500L, "cmd", "settings", "get", "global", "adb_enabled")
+            ?.let { parseUsbDebuggingSetting(it) }
+            ?.let { return it }
+        return runBoundedCommandOutput(500L, "settings", "get", "global", "adb_enabled")
+            ?.let { parseUsbDebuggingSetting(it) }
+    }
+
+    internal fun parseUsbDebuggingSetting(rawOutput: String?): Boolean? {
+        val value = rawOutput?.trim() ?: return null
+        return when (value) {
+            "1" -> true
+            "0", "null" -> false
+            else -> null
+        }
+    }
+
+    private fun runBoundedCommandOutput(timeoutMs: Long, vararg cmd: String): String? {
+        return try {
+            val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return null
+            }
+            if (proc.exitValue() != 0) return null
+            proc.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Throwable) {
+            null
         }
     }
 

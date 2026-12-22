@@ -316,10 +316,14 @@ object UhidDaemonMain {
         }
     }
 
-    private fun currentAck(mouse: UhidVirtualMouse): Int = when {
-        !uhidAccessible -> UhidProtocol.ACK_NOT_READY
-        isBoundToExternalDisplay && mouse.isOpen -> UhidProtocol.ACK_READY_BOUND_EXTERNAL
-        else -> UhidProtocol.ACK_READY_UNBOUND
+    private fun currentAck(mouse: UhidVirtualMouse): Int {
+        val status = when {
+            !uhidAccessible -> UhidProtocol.ACK_NOT_READY
+            isBoundToExternalDisplay && mouse.isOpen -> UhidProtocol.ACK_READY_BOUND_EXTERNAL
+            else -> UhidProtocol.ACK_READY_UNBOUND
+        }
+        val usbEnabled = DisplayBindingHelper.readUsbDebuggingEnabled()
+        return UhidProtocol.encodeAck(status, usbEnabled)
     }
 
     private fun handleClient(client: Socket, mouse: UhidVirtualMouse): Boolean {

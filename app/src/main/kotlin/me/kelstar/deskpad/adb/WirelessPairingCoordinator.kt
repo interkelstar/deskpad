@@ -139,13 +139,14 @@ object WirelessPairingCoordinator {
 
     fun clearStatus(context: Context? = null) {
         stopDiscovery()
-        if (context != null) {
-            cancelOngoingNotification(context.applicationContext)
-        }
-        if (_state.value is WirelessPairingState.Error ||
-            _state.value is WirelessPairingState.WaitingForWirelessDebugging ||
-            _state.value is WirelessPairingState.SearchingPairingService
+        val current = _state.value
+        if (current is WirelessPairingState.Error ||
+            current is WirelessPairingState.WaitingForWirelessDebugging ||
+            current is WirelessPairingState.SearchingPairingService
         ) {
+            if (context != null) {
+                cancelOngoingNotification(context.applicationContext)
+            }
             _state.value = WirelessPairingState.Idle
         }
     }
@@ -216,13 +217,13 @@ object WirelessPairingCoordinator {
             showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
             val manager = DeskPadAdbManager.getInstance(appCtx)
-            val quickResult = manager.startDaemon(
+            val quickResult = manager.startDaemonWithInfo(
                 directHost = null,
                 directPort = null,
                 connectTimeoutMs = 2_000L,
             )
             if (quickResult.isSuccess) {
-                handleDaemonStarted(appCtx)
+                handleDaemonStarted(appCtx, quickResult.getOrNull()?.usbDebuggingEnabled)
                 return@launch
             }
 
@@ -327,9 +328,9 @@ object WirelessPairingCoordinator {
         _state.value = WirelessPairingState.LaunchingDaemon
         showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
-        val startResult = manager.startDaemon(directHost = directHost, directPort = directPort)
+        val startResult = manager.startDaemonWithInfo(directHost = directHost, directPort = directPort)
         if (startResult.isSuccess) {
-            handleDaemonStarted(appCtx)
+            handleDaemonStarted(appCtx, startResult.getOrNull()?.usbDebuggingEnabled)
         } else {
             val err = startResult.exceptionOrNull()?.message ?: appCtx.getString(R.string.notif_launch_failed_title)
             _state.value = WirelessPairingState.Error(err)
@@ -337,8 +338,8 @@ object WirelessPairingCoordinator {
         }
     }
 
-    private fun handleDaemonStarted(appCtx: Context) {
-        val usbEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(appCtx)
+    private fun handleDaemonStarted(appCtx: Context, launchUsbEnabled: Boolean?) {
+        val usbEnabled = launchUsbEnabled ?: DeskPadAdbManager.isUsbDebuggingEnabled(appCtx)
         val msg = if (usbEnabled == false) {
             appCtx.getString(R.string.notif_success_enable_usb_text)
         } else {
@@ -369,7 +370,7 @@ object WirelessPairingCoordinator {
     private fun showSearchingNotification(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val usbEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(context)
-        val body = if (usbEnabled == false) {
+        val body = if (usbEnabled != true) {
             context.getString(R.string.notif_searching_usb_and_wifi_text)
         } else {
             context.getString(R.string.notif_searching_text)

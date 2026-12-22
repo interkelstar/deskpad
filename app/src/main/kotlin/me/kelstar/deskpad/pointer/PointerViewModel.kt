@@ -82,6 +82,9 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
     private var previewY = 0f
     private var lastPreviewEmitMs = 0L
 
+    @Volatile
+    private var appUsbDebuggingEnabled: Boolean? = null
+
     val touchpadEngine = TouchpadGestureEngine(
         callbacks = object : TouchpadGestureEngine.Callbacks {
             override fun onMove(dx: Float, dy: Float) {
@@ -189,6 +192,13 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
+            localDaemonDriver.usbDebuggingEnabled.collect { daemonUsb ->
+                _uiState.update {
+                    it.copy(isUsbDebuggingEnabled = daemonUsb ?: appUsbDebuggingEnabled)
+                }
+            }
+        }
+        viewModelScope.launch {
             WirelessPairingCoordinator.state.collect { pairingState ->
                 val pairedOnDisk = runCatching {
                     DeskPadAdbManager.getInstance(getApplication()).hasPairedOnce
@@ -212,11 +222,12 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         glassesImuController.refreshDevices(autoRequestPermission = false)
         val conflicts = AccessibilityConflictChecker.findConflictingServices(app)
         val pairedOnce = runCatching { DeskPadAdbManager.getInstance(app).hasPairedOnce }.getOrDefault(false)
-        val usbDebugging = DeskPadAdbManager.isUsbDebuggingEnabled(app)
+        appUsbDebuggingEnabled = DeskPadAdbManager.isUsbDebuggingEnabled(app)
+        val effectiveUsbDebugging = localDaemonDriver.usbDebuggingEnabled.value ?: appUsbDebuggingEnabled
         _uiState.update {
             it.copy(
                 hasPairedOnce = pairedOnce,
-                isUsbDebuggingEnabled = usbDebugging,
+                isUsbDebuggingEnabled = effectiveUsbDebugging,
                 conflictingAccessibilityServices = conflicts,
             )
         }
@@ -274,6 +285,7 @@ class PointerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 boundToExternalDisplay = false,
+                isUsbDebuggingEnabled = appUsbDebuggingEnabled,
                 driverState = DriverState.Disconnected,
             )
         }
