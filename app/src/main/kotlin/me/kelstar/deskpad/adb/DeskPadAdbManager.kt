@@ -9,6 +9,7 @@ import me.kelstar.deskpad.R
 import me.kelstar.deskpad.pointer.WirelessAdbDaemonLauncher
 import me.kelstar.deskpad.uhid.UhidProtocol
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbPairingRequiredException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -29,6 +30,7 @@ import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 /**
@@ -46,6 +48,7 @@ class DeskPadAdbManager private constructor(
     ) : AbsAdbConnectionManager() {
         init {
             setApi(Build.VERSION.SDK_INT)
+            setTimeout(6, TimeUnit.SECONDS)
         }
 
         override fun getPrivateKey(): PrivateKey = privKey
@@ -103,39 +106,39 @@ class DeskPadAdbManager private constructor(
     )
 
     override suspend fun startDaemon(): Result<Unit> = startDaemonWithInfo(
-        directHost = null,
-        directPort = null,
         connectTimeoutMs = 6_000L,
     ).map { Unit }
 
     suspend fun startDaemonWithInfo(
-        directHost: String?,
-        directPort: Int?,
         connectTimeoutMs: Long = 6_000L,
     ): Result<DaemonLaunchResult> = withContext(Dispatchers.IO) {
         try {
-            var sslRejected = false
+            // Ensure no stale half-open connection blocks libadb's isConnected() guard
+            runCatching { connection.disconnect() }
+
+            var authRevoked = false
             val connected = try {
-                if (!directHost.isNullOrBlank() && directPort != null && directPort in 1..65535) {
-                    Log.i(TAG, "Connecting directly to Wireless Debugging at $directHost:$directPort...")
-                    connection.connect(directHost, directPort)
-                } else {
-                    connection.autoConnect(appContext, connectTimeoutMs)
-                }
+                // ALWAYS use TLS 1.3 Wireless Debugging connection (connect(host, port) in
+                // libadb-android opens legacy non-TLS TCP and hangs indefinitely on TLS ports!)
+                connection.connectTls(appContext, connectTimeoutMs)
+            } catch (e: AdbPairingRequiredException) {
+                Log.w(TAG, "Wireless ADB pairing required / revoked: ${e.message}", e)
+                authRevoked = true
+                false
             } catch (e: SSLException) {
                 Log.w(TAG, "Wireless ADB TLS rejected (unpaired or revoked): ${e.message}", e)
-                sslRejected = true
+                authRevoked = true
                 false
             } catch (e: Throwable) {
-                if (e.cause is SSLException) {
-                    Log.w(TAG, "Wireless ADB TLS rejected (cause): ${e.message}", e)
-                    sslRejected = true
+                if (e.cause is SSLException || e.cause is AdbPairingRequiredException) {
+                    Log.w(TAG, "Wireless ADB auth rejected (cause): ${e.message}", e)
+                    authRevoked = true
                 } else {
-                    Log.w(TAG, "ADB connect failed: ${e.message}", e)
+                    Log.w(TAG, "ADB TLS connect failed: ${e.message}", e)
                 }
                 false
             }
-            if (sslRejected) {
+            if (authRevoked) {
                 runCatching { File(appContext.filesDir, PAIRED_MARKER_FILE).delete() }
                 return@withContext Result.failure(
                     AdbAuthRevokedException(appContext.getString(R.string.err_adb_auth_revoked))

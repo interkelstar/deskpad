@@ -217,11 +217,7 @@ object WirelessPairingCoordinator {
             showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
             val manager = DeskPadAdbManager.getInstance(appCtx)
-            val quickResult = manager.startDaemonWithInfo(
-                directHost = null,
-                directPort = null,
-                connectTimeoutMs = 2_000L,
-            )
+            val quickResult = manager.startDaemonWithInfo(connectTimeoutMs = 2_000L)
             if (quickResult.isSuccess) {
                 handleDaemonStarted(appCtx, quickResult.getOrNull()?.usbDebuggingEnabled)
                 return@launch
@@ -278,12 +274,12 @@ object WirelessPairingCoordinator {
                         val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
                         val port = serviceInfo.port
                         if (port > 0 && triggered.compareAndSet(false, true)) {
-                            Log.i(TAG, "Auto-start resolved Wireless Debugging at $host:$port")
+                            Log.i(TAG, "Auto-start detected Wireless Debugging at $host:$port")
                             stopDiscovery()
                             scope.launch {
-                                delay(250L)
+                                delay(350L)
                                 val manager = DeskPadAdbManager.getInstance(appCtx)
-                                launchDaemonInternal(appCtx, manager, directHost = host, directPort = port)
+                                launchDaemonInternal(appCtx, manager)
                             }
                         }
                     }
@@ -322,13 +318,11 @@ object WirelessPairingCoordinator {
     private suspend fun launchDaemonInternal(
         appCtx: Context,
         manager: DeskPadAdbManager,
-        directHost: String? = null,
-        directPort: Int? = null,
     ) {
         _state.value = WirelessPairingState.LaunchingDaemon
         showProgressNotification(appCtx, appCtx.getString(R.string.notif_launching_progress))
 
-        val startResult = manager.startDaemonWithInfo(directHost = directHost, directPort = directPort)
+        val startResult = manager.startDaemonWithInfo(connectTimeoutMs = 6_000L)
         if (startResult.isSuccess) {
             handleDaemonStarted(appCtx, startResult.getOrNull()?.usbDebuggingEnabled)
         } else {
