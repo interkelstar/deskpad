@@ -2,12 +2,8 @@
 
 ## App Name (max 30 chars)
 `DeskPad` *(7 chars)*
-Alternative: `DeskPad — Trackpad & Air Mouse` *(30 chars)*
 
 ## Short Description (max 80 chars)
-`Native system cursor, touchpad & gyro Air Mouse for AR glasses & external screens`
-*(81 chars — use trimmed 79-char version below:)*
-
 `Native system cursor, touchpad & gyro Air Mouse for AR glasses & USB-C monitors` *(79 chars)*
 
 ## Full Description (max 4000 chars)
@@ -18,13 +14,13 @@ Unlike overlay touchpad apps that draw a fake dot through Accessibility Services
 ### Key Features
 
 • **True Native System Cursor (No PC, No Root, No 3rd-Party Apps)**
-  Pair once directly on your phone via Android's built-in Wireless Debugging notification prompt. Once started, you can turn off both Wireless Debugging and Wi-Fi — the virtual mouse runs 100% locally and offline until reboot.
+  Pair once directly on your phone via Android's built-in Wireless Debugging notification prompt with a live 3-step setup checklist. Once started, you can turn off both Wireless Debugging and Wi-Fi right away — simply keep USB Debugging ON (no network access) so Android keeps the local driver running 100% offline until reboot. After a reboot, tap Start and flip Wireless Debugging ON for a second — DeskPad auto-starts and notifies you when to turn it right back off.
 
 • **Locked to Your External Display**
-  DeskPad automatically binds the virtual mouse exclusively to your connected monitor, TV, or AR glasses so the cursor never slips back onto your phone screen. System display settings and cursor scale are restored automatically when you unplug.
+  DeskPad automatically binds the virtual mouse exclusively to your connected monitor, TV, or AR glasses (ignoring virtual/screen-recording displays) so the cursor never slips back onto your phone screen. Automatically rebinds after display sleep/wake and safely restores your original system display settings and cursor scale on disconnect.
 
 • **Precision Laptop-Style Touchpad**
-  Immersive fullscreen mode (Portrait or Landscape trackpad layout) with smooth pointer acceleration, tap-to-click, double-tap & hold to drag, two-finger scrolling, and two-finger tap to right-click.
+  Immersive fullscreen mode (Portrait or Landscape trackpad layout) with smooth pointer acceleration, tap-to-click, double-tap & hold to drag, two-finger scrolling, two-finger tap to right-click, and three-finger tap to middle-click.
 
 • **Gyroscope Air Mouse (Pointer Mode)**
   Point your phone like a laser pointer with roll tilt compensation, automatic drift calibration, and click stabilization. Tap or hold anywhere to left-click & drag, tap with two fingers to right-click, scroll via the dedicated side strip (configurable right or left for left-handed users), hold **Pause** to reposition your hand, or tap **Center** to snap the real cursor back to the exact center of the external screen.
@@ -36,23 +32,14 @@ Unlike overlay touchpad apps that draw a fake dot through Accessibility Services
   Keep external display keyboards open while clicking, or type/dictate with your phone's own keyboard and voice input (including swipe typing & voice IMEs) and send straight to the external screen with Paste or Send + Enter.
 
 • **OLED Dim Mode & Auto-Launch**
-  Pure-black low-brightness OLED mode with a camera-cutout-aware, pixel-shifted Back button to prevent burn-in, plus optional auto-launch whenever AR glasses or an external display are plugged in.
+  Pure-black low-brightness OLED mode with a camera-cutout-aware (including 180° landscape flips), pixel-shifted Back button to prevent burn-in, plus optional auto-launch whenever AR glasses or an external display are plugged in.
 
-• **100% Private & Offline**
-  Zero ads, zero analytics, zero internet traffic.
+• **100% Private, Open-Source & Offline**
+  Zero ads, zero analytics, minimal permissions, zero internet traffic.
 
 ### Requirements
 - Android 12 (API 31) or newer with external display / Desktop Mode support.
-- Developer Options enabled for one-time local Wireless Debugging setup.
-
-## What's New — v1.0.0 (max 500 chars)
-Initial public release of DeskPad:
-• True native Android system cursor locked to any external display (no PC, no root)
-• Portrait & Landscape Touchpad + Gyroscope Air Mouse with real Center & Pause clutch
-• Left-handed & right-handed Air Mouse scrollbar option
-• Built-in USB HID IMU body-turn compensation for VITURE, XREAL, Rokid & RayNeo AR glasses
-• Remote phone keyboard & voice dictation bar with Paste / Send + Enter
-• OLED dim mode with burn-in pixel shift & auto-launch on connect
+- Developer Options enabled (USB Debugging ON + one-time local Wireless Debugging pairing over Wi-Fi).
 
 ## Play Console Data Safety Checklist
 - **Does your app collect or share any of the required user data types?** → **No**
